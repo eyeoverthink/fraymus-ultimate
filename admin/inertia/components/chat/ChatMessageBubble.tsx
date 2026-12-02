@@ -135,9 +135,18 @@ export default function ChatMessageBubble({ message, onContinue }: ChatMessageBu
           <div className="mb-1 font-medium">Sources</div>
           <ul className="space-y-0.5">
             {message.sources.map((src, idx) => (
-              <li key={idx}>
+              <li key={idx} className={src.quoted === false ? 'text-text-muted' : undefined}>
                 {src.title}
                 {src.date && <span className="text-text-secondary"> ({src.date})</span>}
+                {/* Fraymus Ultimate: what the answer took from this source, or that it took nothing */}
+                {src.quoted === false && (
+                  <span className="text-text-muted"> (consulted; the answer does not quote it)</span>
+                )}
+                {src.quote && (
+                  <div className="mt-0.5 border-l-2 border-border-default pl-2 italic text-text-secondary">
+                    “{src.quote}”
+                  </div>
+                )}
               </li>
             ))}
           </ul>

@@ -19,6 +19,7 @@ import { resolveResponseStyle } from '../utils/response_style.js'
 import { resolveSamplerProfile } from '../utils/sampler.js'
 import type { PipelineTrace } from '../../types/rag.js'
 import { buildCitations } from '../utils/rag_prompt.js'
+import { groundSources } from '../utils/grounded_quotes.js'
 import logger from '@adonisjs/core/services/logger'
 import { rm } from 'node:fs/promises'
 import {
@@ -158,6 +159,9 @@ export default class OllamaController {
       // settings, both writing rag.enabled). Unset means on, preserving the
       // behaviour from before the toggle existed.
       const ragEnabled = (await KVStore.getValue('rag.enabled')) ?? true
+      // Fraymus Ultimate: the question as asked, before retrieval adds context (grounded quotes ignore its numbers)
+      const askedQuestion =
+        [...reqData.messages].reverse().find((m) => m.role === 'user')?.content ?? ''
       const trace = await this.ragPipelineService.buildPrompt(reqData.messages, reqData.model, {
         collection: collectionFilter ?? undefined,
         skipRetrieval: !ragEnabled,
@@ -270,8 +274,10 @@ export default class OllamaController {
         }
         // Trailing citation event, written before end(). It carries no `message`
         // key, which is how the client tells it apart from Ollama's own chunks.
-        if (sources.length > 0) {
-          response.response.write(`data: ${JSON.stringify({ sources })}
+        // Fraymus Ultimate: mark which sources the answer really quotes, with the sentence it matched
+        const checkedSources = groundSources(fullContent, askedQuestion, trace.injected, sources)
+        if (checkedSources.length > 0) {
+          response.response.write(`data: ${JSON.stringify({ sources: checkedSources })}
 
 `)
         }
@@ -279,7 +285,7 @@ export default class OllamaController {
 
         // Save assistant message and optionally generate title
         if (sessionId && fullContent) {
-          await this.chatService.addMessage(sessionId, 'assistant', fullContent, sources)
+          await this.chatService.addMessage(sessionId, 'assistant', fullContent, checkedSources)
           const messageCount = await this.chatService.getMessageCount(sessionId)
           if (messageCount <= 2 && userContent) {
             this.chatService.generateTitle(sessionId, userContent, fullContent, reqData.model).catch((err) => {
@@ -318,8 +324,9 @@ export default class OllamaController {
         this._logLengthStop(reqData.model, numCtx, numPredict, result.usage?.completionTokens)
       }
 
+      const checkedSources = groundSources(result?.message?.content ?? '', askedQuestion, trace.injected, sources)
       if (sessionId && result?.message?.content) {
-        await this.chatService.addMessage(sessionId, 'assistant', result.message.content, sources)
+        await this.chatService.addMessage(sessionId, 'assistant', result.message.content, checkedSources)
         const messageCount = await this.chatService.getMessageCount(sessionId)
         if (messageCount <= 2 && userContent) {
           this.chatService.generateTitle(sessionId, userContent, result.message.content, reqData.model).catch((err) => {
@@ -328,7 +335,7 @@ export default class OllamaController {
         }
       }
 
-      return { ...result, sources }
+      return { ...result, sources: checkedSources }
     } catch (error) {
       if (reqData.stream) {
         const streamError =

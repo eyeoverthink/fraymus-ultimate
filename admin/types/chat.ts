@@ -7,6 +7,9 @@ export interface ChatSource {
   title: string
   date?: string
   source?: string
+  // Fraymus Ultimate: whether the answer repeats words or numbers from this source, and the page's sentence it matched
+  quoted?: boolean
+  quote?: string
 }
 
 export interface ChatMessage {

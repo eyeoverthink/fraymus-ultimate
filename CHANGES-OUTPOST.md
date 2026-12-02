@@ -129,3 +129,20 @@ here, and each changed place in the code carries a comment starting with `Outpos
   `admin/inertia/components/KbGuardrailModal.tsx`, `admin/inertia/components/TierSelectionModal.tsx`,
   `admin/inertia/components/KbStorageCard.tsx` (new), `admin/inertia/pages/settings/models.tsx`.
 - **Tests:** `admin/tests/unit/kb_memory.spec.ts`.
+
+## 8. Grounded quotes: a source is shown as quoted only when the answer repeats it (1.2.0)
+- **Why:** every passage the model was shown appeared under the answer as a "Source", whether or not the answer
+  used it. In a live test the model answered a dosing question from memory, and the NHS page was still listed
+  under it, which reads as the NHS saying so.
+- **Change:**
+  - After the answer is written, each source is checked against it. No model call is involved.
+  - A source counts as quoted when the answer repeats a run of five or more of its words (three of them content
+    words), or a specific number from it (a decimal, three or more digits, or a number with a unit such as km or
+    mg) next to a shared word. Numbers the question already contained do not count.
+  - A quoted source carries the page's sentence it matched, which the chat shows under it in quotation marks.
+  - Sources the answer does not quote stay listed, marked "consulted; the answer does not quote it". Nothing is
+    hidden.
+  - Quoted sources are listed first. Old chats are unchanged: the new fields are optional.
+- **Files:** `admin/app/utils/grounded_quotes.ts` (new), `admin/app/controllers/ollama_controller.ts`,
+  `admin/types/chat.ts`, `admin/inertia/components/chat/ChatMessageBubble.tsx`.
+- **Tests:** `admin/tests/unit/grounded_quotes.spec.ts` (built from the live answers of 2026-12-02).
