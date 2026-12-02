@@ -65,7 +65,18 @@ export class CoursesService {
     } catch {
       // keep Kolibri's default web port
     }
-    return `http://${KOLIBRI}:${port}`
+    // by IP, not by name: Kolibri runs on Django, which answers 400 to a Host with an underscore, and the container is
+    // nomad_kolibri_2 (seen live: 400 by name, 200 by IP)
+    const containers = await this.docker.docker.listContainers({ all: false })
+    const info = containers.find((c) => c.Names.includes(`/${KOLIBRI}`))
+    const ip = Object.values(info?.NetworkSettings?.Networks || {})
+      .map((n: any) => n?.IPAddress)
+      .find(Boolean)
+    if (!ip)
+      throw Object.assign(new Error('the Education Platform (Kolibri) is not running'), {
+        status: 409,
+      })
+    return `http://${ip}:${port}`
   }
 
   private async get(path: string): Promise<any> {
