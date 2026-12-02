@@ -342,6 +342,15 @@ router
       summary: 'Get remote Ollama status',
       tags: ['ollama'],
     })
+    // Outpost: use an Ollama already on this machine; keep the search model identical when switching
+    documented(router.get('/host-detect', [OllamaController, 'hostDetect']), {
+      summary: 'Find Ollama servers already running on this machine',
+      tags: ['ollama'],
+    })
+    documented(router.post('/copy-embedder', [OllamaController, 'copyEmbedder']), {
+      summary: "Copy NOMAD's search model to an AI server, offline",
+      tags: ['ollama'],
+    })
   })
   .prefix('/api/ollama')
 

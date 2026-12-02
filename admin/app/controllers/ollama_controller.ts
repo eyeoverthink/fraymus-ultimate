@@ -4,6 +4,7 @@ import { OllamaService, type NomadChatUsage } from '#services/ollama_service'
 import { TokenCalibrationService } from '#services/token_calibration_service'
 import { RagPipelineService } from '#services/rag_pipeline_service'
 import { RagService } from '#services/rag_service'
+import { HostAiService } from '#services/host_ai_service'
 import Service from '#models/service'
 import KVStore from '#models/kv_store'
 import { modelNameSchema } from '#validators/download'
@@ -12,7 +13,8 @@ import { assertNotCloudMetadataUrl } from '#validators/common'
 import { inject } from '@adonisjs/core'
 import type { HttpContext } from '@adonisjs/core/http'
 import { SERVICE_NAMES } from '../../constants/service_names.js'
-import { DEFAULT_KEEP_ALIVE } from '../../constants/ollama.js'
+import { DEFAULT_KEEP_ALIVE, EMBEDDING_MODEL_NAME } from '../../constants/ollama.js'
+import { describeEmbedder } from '../utils/host_ai.js'
 import { resolveResponseStyle } from '../utils/response_style.js'
 import { resolveSamplerProfile } from '../utils/sampler.js'
 import type { PipelineTrace } from '../../types/rag.js'
@@ -461,6 +463,15 @@ export default class OllamaController {
       })
     }
 
+    // Outpost: the knowledge base's vectors were made by one embedding model. A server with a different build of it
+    // searches nonsense with no error anywhere, so switching to one needs an explicit yes (upstream #1700).
+    const hostAi = new HostAiService()
+    const embedder = await hostAi.embedderStatus(remoteUrl.trim().replace(/\/+$/, '')).catch(() => null)
+    const embedderAdvice = embedder ? describeEmbedder(embedder, EMBEDDING_MODEL_NAME) : null
+    if (embedder?.status === 'different' && request.input('acceptEmbedderChange', false) !== true) {
+      return response.status(409).send({ success: false, embedder, message: `${embedderAdvice} Not switched; confirm to switch anyway.` })
+    }
+
     // Save remote URL and mark service as installed
     await KVStore.setValue('ai.remoteOllamaUrl', remoteUrl.trim())
     ollamaService.installed = true
@@ -485,7 +496,34 @@ export default class OllamaController {
       logger.error('[OllamaController] Failed to discover Nomad docs:', error)
     })
 
-    return { success: true, message: 'Remote Ollama configured.' }
+    return {
+      success: true,
+      message: embedderAdvice ? `Remote Ollama configured. ${embedderAdvice}` : 'Remote Ollama configured.',
+      // Outpost: lets the page offer the offline copy when the server lacks the search model
+      embedder,
+    }
+  }
+
+  /** Outpost: Ollama servers already running on this machine (upstream #1700). */
+  async hostDetect() {
+    return { servers: await new HostAiService().detect() }
+  }
+
+  /** Outpost: copy NOMAD's search model to an AI server, offline (from NOMAD's own model store). */
+  async copyEmbedder({ request, response }: HttpContext) {
+    const url: string = String(request.input('url', '') || (await KVStore.getValue('ai.remoteOllamaUrl')) || '').trim()
+    if (!url) return response.status(400).send({ success: false, message: 'No AI server given or configured.' })
+    try {
+      assertNotCloudMetadataUrl(url)
+    } catch (err) {
+      return response.status(400).send({ success: false, message: err instanceof Error ? err.message : 'Invalid URL.' })
+    }
+    try {
+      const r = await new HostAiService().copyEmbedder(url)
+      return { success: r.copied, ...r }
+    } catch (err) {
+      return response.status(502).send({ success: false, message: err instanceof Error ? err.message : 'Copy failed.' })
+    }
   }
 
   private async _stopLocalOllamaContainer(): Promise<void> {

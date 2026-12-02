@@ -33,3 +33,21 @@ here, and each changed place in the code carries a comment starting with `Outpos
 - **Found in the live test:** NOMAD's `getServiceURL()` returns the port the browser uses (8090), but from inside the
   Docker network the library listens on its own exposed port (8080). The library service reads that port from the
   service's container config in production (`OUTPOST_KIWIX_URL` overrides it).
+
+## 3. Use the AI already on this machine, and keep the search model identical (upstream #1700)
+- **Why:** NOMAD can point at another Ollama but never looks for one on the same machine, and when it switches it
+  never checks that the new server has the same embedding model the knowledge base was built with. Missing, the
+  search fails; a different build, it returns the wrong documents with no error anywhere.
+- **Change:**
+  - **Find AI already on this machine** (AI settings) probes `host.docker.internal:11434`. NOMAD's own AI container,
+    when it is published on that port, is not offered as another server.
+  - **Saving a remote server compares the search model by its weights** (the sha256 on the model's FROM line), not
+    by its name. The same weights: switch. Missing: switch, then offer **Copy the search model**, which uploads
+    NOMAD's own copy (weights, parameters, licence) with `/api/blobs` and `/api/create`, with no internet needed.
+    A different build: refused until confirmed ("Switch anyway").
+  - Saving now shows the server's own reason when it fails. The API helper had turned every refusal into
+    "An internal error occurred".
+- **Files:** `admin/app/utils/host_ai.ts` (new), `admin/app/services/host_ai_service.ts` (new),
+  `admin/app/controllers/ollama_controller.ts`, `admin/start/routes.ts`, `admin/inertia/lib/api.ts`,
+  `admin/inertia/pages/settings/models.tsx`.
+- **Tests:** `admin/tests/unit/host_ai.spec.ts`.
