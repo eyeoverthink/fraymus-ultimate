@@ -95,7 +95,8 @@ export class LibrarySearchService {
   async search(question: string, n = 5): Promise<Hit[]> {
     const words = contentWords(question)
     if (!words.length) return []
-    const indexed = (await this.books()).filter((b) => b.fullText)
+    const allBooks = await this.books()
+    const indexed = allBooks.filter((b) => b.fullText)
     if (!indexed.length) return []
     const count: Record<string, number> = {}
     for (const b of indexed) count[b.language] = (count[b.language] || 0) + 1
@@ -134,7 +135,8 @@ export class LibrarySearchService {
       if (text.length < 80) return null
       if (text.length > PAGE_CHARS)
         text = text.slice(0, text.lastIndexOf('. ', PAGE_CHARS) + 1 || PAGE_CHARS)
-      const book = (await this.books()).find((b) => b.content === best.h.book)
+      const catalog = await this.books()
+      const book = catalog.find((b) => b.content === best.h.book)
       logger.debug(`[Library] "${best.h.title}" from ${best.h.book} in ${Date.now() - t0} ms`)
       return {
         text,
