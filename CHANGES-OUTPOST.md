@@ -177,3 +177,28 @@ here, and each changed place in the code carries a comment starting with `Outpos
 - **Test results with a database** (MySQL 8.4 + Redis, migrations run, NOMAD's whole Japa unit suite): stock
   NOMAD 1.35.2 passes 78 of 84. This release's result is in the release notes. NOMAD's own CI only builds, so
   these tests are not run upstream.
+
+## 11. Sharing the graphics card: wait for a GPU lock, leave other programs' models loaded (1.4.0)
+- **Why:** NOMAD often runs next to other GPU work (an image or video studio, a render worker) on one card and
+  one Ollama. Measured on such a machine: opening NOMAD's chat page unloaded another program's `qwen3:14b`,
+  because the "one chat model at a time" sweep sends `keep_alive: 0` to every loaded model on the server. A chat
+  started during a render also loaded a 9 GB model onto the card the render was using.
+- **Waiting for the card:** `ai.gpuLockPath` names a lock file another program holds while it uses the card
+  (the fraymus-video-studio format: created exclusively, process id on line 1, holder name on line 2, stale
+  after 900 s). Chats wait for it before anything loads a model, up to `ai.gpuLockMaxWait` seconds (default
+  120, at most 900). The chat window says "Waiting for the graphics card (in use by …)". Past the limit the chat
+  ends with "The graphics card is busy …" and no model is loaded. Background indexing waits up to 900 s. NOMAD
+  only reads the lock and never takes it, so its chats never hold up a render. Unset path: stock behaviour.
+- **Shared servers:** with a remote Ollama, the chat page no longer unloads other loaded models unless
+  `ai.unloadSharedModels` is on (a switch in AI settings, shown only with a remote server). A model NOMAD stops
+  using still unloads after its own keep-alive.
+- **Safety:** the lock path must be an absolute path to a `.lock` file, because its second line is shown in
+  the chat; a path to a secrets file is refused.
+- **Setup:** mount the folder that holds the lock into the admin container read only, for example
+  `- /mnt/d/Models/fraymus:/gpu-lock:ro` under the admin service's `volumes`, then set the path in AI settings
+  to `/gpu-lock/gpu.lock`.
+- **Files:** `admin/app/services/gpu_lock.ts`, `admin/app/services/ollama_service.ts` (`awaitGpu`,
+  `GpuBusyError`, sweep guard), `admin/app/controllers/ollama_controller.ts`, `admin/app/validators/settings.ts`,
+  `admin/inertia/pages/settings/models.tsx`, `admin/inertia/components/chat/*`.
+- **Tests:** `admin/tests/unit/gpu_lock.spec.ts` (lock meaning, stale locks, unreadable paths, waiting with a
+  fake clock, the path rule). The chat controller test fakes gained `awaitGpu`.
