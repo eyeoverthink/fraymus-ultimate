@@ -31,20 +31,43 @@ test('the install that timed out: 18.3 M chunks on a 30 GB machine needs compact
   })
   assert.equal(v.level, 'use_compact')
   assert.ok(v.fullBytes > 50 * GB, `full ${v.fullBytes / GB}`)
-  assert.ok(v.compactBytes < v.budgetBytes, `compact ${v.compactBytes / GB} budget ${v.budgetBytes / GB}`)
+  assert.ok(
+    v.compactBytes < v.budgetBytes,
+    `compact ${v.compactBytes / GB} budget ${v.budgetBytes / GB}`
+  )
   assert.match(v.message, /Compact storage needs about 15\.\d GB/)
   // once compact, the same library is fine
-  assert.equal(kbStorageVerdict({ ...v, dimensions: 768, totalMemoryBytes: 31_671_244 * 1024, compact: true }).level, 'ok')
+  assert.equal(
+    kbStorageVerdict({ ...v, dimensions: 768, totalMemoryBytes: 31_671_244 * 1024, compact: true })
+      .level,
+    'ok'
+  )
 })
 
 test('a small library is fine either way; a huge one is too large even compact', () => {
   assert.equal(
-    kbStorageVerdict({ chunks: 50_000, dimensions: 768, compact: false, totalMemoryBytes: 8 * GB }).level,
+    kbStorageVerdict({ chunks: 50_000, dimensions: 768, compact: false, totalMemoryBytes: 8 * GB })
+      .level,
     'ok'
   )
-  const huge = kbStorageVerdict({ chunks: 18_000_000, dimensions: 768, compact: true, totalMemoryBytes: 8 * GB })
+  const huge = kbStorageVerdict({
+    chunks: 18_000_000,
+    dimensions: 768,
+    compact: true,
+    totalMemoryBytes: 8 * GB,
+  })
   assert.equal(huge.level, 'too_large')
   assert.match(huge.message, /even in compact storage/)
+  // the compact size is not repeated when it is the size already given (seen live in 1.2.0)
+  assert.equal(huge.message.match(/\d+\.\d GB/g)?.length, 2)
+  const hugeFull = kbStorageVerdict({
+    chunks: 18_000_000,
+    dimensions: 768,
+    compact: false,
+    totalMemoryBytes: 8 * GB,
+  })
+  assert.equal(hugeFull.level, 'too_large')
+  assert.match(hugeFull.message, /\(\d+\.\d GB in compact storage\)/)
   assert.equal(memoryBudget(10 * GB), Math.floor(6 * GB))
 })
 
@@ -56,7 +79,10 @@ test('compact is recognised from Qdrant collection configs, unnamed and named', 
     }),
     true
   )
-  assert.equal(isCompactCollection({ params: { vectors: { size: 768, distance: 'Cosine' } } }), false)
+  assert.equal(
+    isCompactCollection({ params: { vectors: { size: 768, distance: 'Cosine' } } }),
+    false
+  )
   assert.equal(
     isCompactCollection({
       params: { vectors: { size: 768, on_disk: false } },
@@ -86,7 +112,13 @@ test('the indexing guardrail trips on memory alone, and not when memory is fine'
   assert.equal(fine.trips, false)
   const tight = evaluateGuardrail({
     ...small,
-    memory: { level: 'use_compact', neededBytes: 20 * GB, compactBytes: 6 * GB, budgetBytes: 9 * GB, compact: false },
+    memory: {
+      level: 'use_compact',
+      neededBytes: 20 * GB,
+      compactBytes: 6 * GB,
+      budgetBytes: 9 * GB,
+      compact: false,
+    },
   })
   assert.equal(tight.trips, true)
   assert.deepEqual(

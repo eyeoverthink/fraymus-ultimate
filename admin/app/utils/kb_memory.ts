@@ -72,9 +72,11 @@ export function kbStorageVerdict(input: {
     ...base,
     level: 'too_large',
     message:
-      `The knowledge base needs about ${gb(neededBytes)} of memory${input.compact ? ' even in compact storage' : ''} ` +
-      `(${gb(compactBytes)} compact), more than the ${gb(budgetBytes)} this machine can give it. Searches will be ` +
-      `slow. Index fewer files, or switch document search off and rely on the offline library.`,
+      (input.compact
+        ? `The knowledge base needs about ${gb(neededBytes)} of memory even in compact storage, `
+        : `The knowledge base needs about ${gb(neededBytes)} of memory (${gb(compactBytes)} in compact storage), `) +
+      `more than the ${gb(budgetBytes)} this machine can give it. Searches will be slow. Index fewer files, or ` +
+      `switch document search off and rely on the offline library.`,
   }
 }
 
