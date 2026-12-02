@@ -26,15 +26,19 @@ function makeService(
       return opts.searchResults ?? []
     },
   }
+  // Same stand-ins as rag_retrieval_toggle.spec.ts: a fixed window and ratio keep these tests about the fallback.
   const ollamaService = {
     async chat() {
-      return { message: { content: '' } }
+      return { message: { content: 'rewritten query' } }
     },
     async getModelInfo() {
-      return undefined
+      return { hasThinking: false, parameterSize: '8.0B' }
     },
     async getModels() {
       return []
+    },
+    async checkModelHasThinking() {
+      return false
     },
   }
   const service = new RagPipelineService(
@@ -46,18 +50,12 @@ function makeService(
       },
     } as any,
     {
-      async resolve() {
-        return { numCtx: 8192, source: 'default' }
-      },
-      async resolveForModel() {
+      async windowFor() {
         return 8192
       },
     } as any,
     {
-      async factor() {
-        return 1
-      },
-      getFactor() {
+      async ratioFor() {
         return 1
       },
     } as any,
