@@ -17,7 +17,9 @@ import { SERVICE_NAMES } from '../../constants/service_names.js'
 import type { RetrievedChunk } from '../../types/rag.js'
 import { decodeEntities, openingText, contentWords, pickBest } from '../utils/library_text.js'
 
-const TIMEOUT_MS = 4000
+// 10 s: one lookup is well under a second on a quiet machine, but seen live at over 4 s while an abandoned
+// knowledge-base search was still loading the disk
+const TIMEOUT_MS = 10_000
 const CATALOG_TTL_MS = 10 * 60_000
 const PAGE_CHARS = 2500
 const SAFE_SEGMENT = /^[^/\\]+$/
@@ -143,7 +145,8 @@ export class LibrarySearchService {
         score: Math.min(0.9, 0.5 + 0.1 * best.o),
         metadata: {
           article_title: best.h.title,
-          archive_title: book?.title || best.h.book,
+          // citations and context labels show archive_title first: name the page, then the book it is in
+          archive_title: `${best.h.title} — ${book?.title || best.h.book}`,
           source: `/content/${best.h.book}/${best.h.key}`,
           origin: 'library',
         },
