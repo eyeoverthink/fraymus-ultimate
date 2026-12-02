@@ -9,6 +9,8 @@ export const KV_STORE_SCHEMA = {
   // pipeline (hasDocuments, the query-rewrite LLM call, and the Qdrant search),
   // which matters on small hardware and when the KB is small or empty.
   'rag.enabled':                'boolean',
+  // Outpost: answer from the offline library when document search finds nothing (default on)
+  'library.groundAnswers':      'boolean',
   // Relevance floor for retrieved chunks, as a stringified number in [0,1]
   // ("0.6"). Unset means "use RAG_MIN_FINAL_SCORE"; "0" explicitly means off.
   // Stored as the number rather than a preset name so retuning the presets in
@@ -57,6 +59,8 @@ export const KV_STORE_SCHEMA = {
   'ai.assistantCustomName':     'string',
   'gpu.type':                   'string',
   'ai.remoteOllamaUrl':         'string',
+  // Outpost: a remote Ollama is often shared with other apps; deleting a model there needs this explicit opt-in
+  'ai.allowRemoteModelDelete':  'boolean',
   'ai.ollamaFlashAttention':    'boolean',
   'ai.autoThinking':            'boolean',
   // Model used for ancillary AI work (chat titles, chat suggestions) instead of

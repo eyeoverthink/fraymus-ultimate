@@ -79,6 +79,9 @@ export default class SettingsController {
     const autoThinking = await KVStore.getValue('ai.autoThinking')
     const tasksModel = await KVStore.getValue('ai.tasksModel')
     const ragEnabled = await KVStore.getValue('rag.enabled')
+    // Outpost settings
+    const libraryGroundAnswers = await KVStore.getValue('library.groundAnswers')
+    const allowRemoteModelDelete = await KVStore.getValue('ai.allowRemoteModelDelete')
     const contextWindow = await KVStore.getValue('ai.contextWindow')
     const minRelevance = await KVStore.getValue('rag.minRelevance')
     const relevanceCheck = await KVStore.getValue('rag.relevanceCheck')
@@ -108,6 +111,8 @@ export default class SettingsController {
           autoThinking: autoThinking ?? false,
           tasksModel: tasksModel ?? '',
           ragEnabled: ragEnabled ?? true,
+          libraryGroundAnswers: libraryGroundAnswers ?? true,
+          allowRemoteModelDelete: allowRemoteModelDelete ?? false,
           contextWindow: contextWindow ?? 'auto',
           // Sent as the resolved number so the select can match an option
           // without duplicating the "unset means the default" rule in the UI.

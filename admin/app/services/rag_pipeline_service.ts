@@ -4,6 +4,7 @@ import { OllamaService } from '#services/ollama_service'
 import { RagService } from '#services/rag_service'
 import { RelevanceJudgeService } from '#services/relevance_judge_service'
 import { TokenCalibrationService } from '#services/token_calibration_service'
+import { LibrarySearchService } from '#services/library_search_service'
 import { inject } from '@adonisjs/core'
 import logger from '@adonisjs/core/services/logger'
 import {
@@ -47,6 +48,12 @@ export class RagPipelineService {
     private tokenCalibration: TokenCalibrationService,
     private relevanceJudge: RelevanceJudgeService
   ) {}
+
+  /** Outpost: the offline library, asked when document search finds nothing. Replaceable in tests. */
+  library: Pick<LibrarySearchService, 'ground'> = new LibrarySearchService()
+  /** Outpost: after a search runs out of time, skip document search for a while instead of waiting every chat. */
+  private static searchSlowUntil = 0
+  static readonly SLOW_SEARCH_BACKOFF_MS = 10 * 60_000
 
   /**
    * Build the exact message array to send to Ollama, plus a trace of every
@@ -142,15 +149,41 @@ export class RagPipelineService {
         // whatever this machine's `rag.minRelevance` slider happens to be set to.
         const minFinalScore = opts.minFinalScore ?? (await resolveMinFinalScore())
         const floor: RetrievalFloorStats = { candidates: 0, belowFloor: 0 }
-        relevantDocs = await this.ragService.searchSimilarDocuments(
-          retrievalQuery,
-          opts.topK ?? RAG_DEFAULT_TOP_K,
-          opts.scoreThreshold ?? RAG_DEFAULT_SCORE_THRESHOLD,
-          opts.collection,
-          undefined,
-          minFinalScore,
-          floor
-        )
+        const search = () =>
+          this.ragService.searchSimilarDocuments(
+            retrievalQuery,
+            opts.topK ?? RAG_DEFAULT_TOP_K,
+            opts.scoreThreshold ?? RAG_DEFAULT_SCORE_THRESHOLD,
+            opts.collection,
+            undefined,
+            minFinalScore,
+            floor
+          )
+        if (opts.searchTimeoutMs && Date.now() < RagPipelineService.searchSlowUntil) {
+          // Outpost: a search ran out of time recently; do not start another one yet
+          relevantDocs = []
+          logger.debug('[RagPipeline] Document search was too slow recently; skipped')
+        } else if (opts.searchTimeoutMs) {
+          // Outpost: a knowledge base too large for this machine's memory can take a minute per search; the chat
+          // should not wait for it. A late search finishes in the background and its result is dropped.
+          let timer: NodeJS.Timeout | undefined
+          const late = new Promise<'late'>((resolve) => {
+            timer = setTimeout(() => resolve('late'), opts.searchTimeoutMs)
+          })
+          const got = await Promise.race([search().catch(() => [] as RetrievedChunk[]), late])
+          clearTimeout(timer)
+          if (got === 'late') {
+            RagPipelineService.searchSlowUntil =
+              Date.now() + RagPipelineService.SLOW_SEARCH_BACKOFF_MS
+            logger.warn(
+              `[RagPipeline] Document search took over ${opts.searchTimeoutMs} ms; skipping it for ${RagPipelineService.SLOW_SEARCH_BACKOFF_MS / 60_000} min`
+            )
+            trace.searchTimedOut = true
+            relevantDocs = []
+          } else relevantDocs = got
+        } else {
+          relevantDocs = await search()
+        }
         trace.timings.retrievalMs = Date.now() - retrievalStart
         trace.retrieved = relevantDocs
         trace.minFinalScore = minFinalScore
@@ -179,6 +212,21 @@ export class RagPipelineService {
             trace.chunksRejectedByCheck = verdict.rejected
             trace.timings.relevanceCheckMs = verdict.ms
           }
+        }
+      }
+    }
+
+    // --- Outpost: the offline library when document search has nothing ------
+    if (opts.libraryFallback && !opts.oracleContext && relevantDocs.length === 0) {
+      const question = conversation.filter((m) => m.role === 'user').pop()?.content
+      if (typeof question === 'string' && question.trim()) {
+        const libStart = Date.now()
+        const page = await this.library.ground(question)
+        trace.timings.libraryMs = Date.now() - libStart
+        if (page) {
+          relevantDocs = [page]
+          trace.retrieved = relevantDocs
+          trace.fromLibrary = true
         }
       }
     }

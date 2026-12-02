@@ -29,7 +29,7 @@ export default function ModelsPage(props: {
   models: {
     availableModels: NomadOllamaModel[]
     installedModels: NomadInstalledModel[]
-    settings: { chatSuggestionsEnabled: boolean; aiAssistantCustomName: string; remoteOllamaUrl: string; ollamaFlashAttention: boolean; autoThinking: boolean; tasksModel: string; ragEnabled: boolean; contextWindow: string; minRelevance: number; relevanceCheck: boolean; responseStyle: string }
+    settings: { chatSuggestionsEnabled: boolean; aiAssistantCustomName: string; remoteOllamaUrl: string; ollamaFlashAttention: boolean; autoThinking: boolean; tasksModel: string; ragEnabled: boolean; libraryGroundAnswers: boolean; allowRemoteModelDelete: boolean; contextWindow: string; minRelevance: number; relevanceCheck: boolean; responseStyle: string }
     /** Effective window per installed model, as resolved by ContextWindowService. */
     resolvedContextWindows?: Record<string, number>
   }
@@ -50,6 +50,9 @@ export default function ModelsPage(props: {
   )
   const [autoThinking, setAutoThinking] = useState(props.models.settings.autoThinking)
   const [ragEnabled, setRagEnabled] = useState(props.models.settings.ragEnabled)
+  // Outpost settings
+  const [libraryGroundAnswers, setLibraryGroundAnswers] = useState(props.models.settings.libraryGroundAnswers)
+  const [allowRemoteModelDelete, setAllowRemoteModelDelete] = useState(props.models.settings.allowRemoteModelDelete)
   const [tasksModel, setTasksModel] = useState(props.models.settings.tasksModel)
   const [contextWindow, setContextWindow] = useState(props.models.settings.contextWindow)
   const [minRelevance, setMinRelevance] = useState(String(props.models.settings.minRelevance))
@@ -163,6 +166,9 @@ export default function ModelsPage(props: {
           message: `Model deleted: ${modelName}.`,
           type: 'success',
         })
+      } else {
+        // Outpost: say why a model was not deleted (e.g. it is on a shared remote server)
+        addNotification({ message: res.message || `The model was not deleted: ${modelName}.`, type: 'error' })
       }
       closeAllModals()
       router.reload()
@@ -337,6 +343,27 @@ export default function ModelsPage(props: {
                 label="Knowledge Base Retrieval"
                 description="Search your knowledge base for relevant documents before answering. Turn this off to save memory and speed up replies when your knowledge base is small or empty. This is the same switch as the one in the chat window."
               />
+              {/* Outpost: answer from the offline library, and protect a shared remote server's models */}
+              <Switch
+                checked={libraryGroundAnswers}
+                onChange={(newVal) => {
+                  setLibraryGroundAnswers(newVal)
+                  updateSettingMutation.mutate({ key: 'library.groundAnswers', value: newVal })
+                }}
+                label="Answer from the offline library"
+                description="When the knowledge base has nothing on a question (or is off, or too slow), look it up in your offline library (Wikipedia, medical and repair books) and cite the page used. Uses the library's own search, so it adds well under a second."
+              />
+              {remoteOllamaUrl && (
+                <Switch
+                  checked={allowRemoteModelDelete}
+                  onChange={(newVal) => {
+                    setAllowRemoteModelDelete(newVal)
+                    updateSettingMutation.mutate({ key: 'ai.allowRemoteModelDelete', value: newVal })
+                  }}
+                  label="Allow deleting models on the remote server"
+                  description="Your AI models live on a remote server that other apps may also use. Leave this off so deleting a model here cannot remove it for them."
+                />
+              )}
               <Input
                 name="aiAssistantCustomName"
                 label="Assistant Name"

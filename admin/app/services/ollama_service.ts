@@ -975,6 +975,17 @@ export class OllamaService {
       return { success: false, message: 'AI service is not initialized.' }
     }
 
+    // Outpost: with a remote Ollama configured, the models live on a server other apps may share
+    // (upstream issue #1699). Deleting one there needs `ai.allowRemoteModelDelete`.
+    const remoteSetting = (await KVStore.getValue('ai.remoteOllamaUrl')) as string | null
+    const remote = remoteSetting?.trim()
+    if (remote && !(await KVStore.getValue('ai.allowRemoteModelDelete'))) {
+      return {
+        success: false,
+        message: `"${modelName}" is on the remote AI server (${remote}), which other apps may share. It was not deleted. To allow deleting models there, turn on "Allow deleting models on the remote server" in AI settings.`,
+      }
+    }
+
     try {
       await axios.delete(`${this.baseUrl}/api/delete`, {
         data: { model: modelName },

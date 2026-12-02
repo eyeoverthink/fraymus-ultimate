@@ -119,6 +119,12 @@ export type PipelineOptions = {
    *  system prompts only. Set from the `rag.enabled` KV setting. Opt-out by
    *  design: the eval harness omits it and therefore always retrieves. */
   skipRetrieval?: boolean
+  /** Outpost: when document search finds nothing (empty, switched off, failed or too slow), ground the answer in the
+   *  offline library's best page instead (LibrarySearchService). Off unless set; chat sets it from
+   *  `library.groundAnswers`, the eval harness leaves it off so retrieval scores stay comparable. */
+  libraryFallback?: boolean
+  /** Outpost: give up on document search after this long (ms) and treat it as empty. Unset = no limit. */
+  searchTimeoutMs?: number
   /** Override where the retrieved-context block sits. Defaults to RAG_PLACEMENT;
    *  the eval harness sets it explicitly to compare the two orderings. */
   ragPlacement?: RagPlacement
@@ -152,7 +158,11 @@ export type PipelineTrace = {
   /** Generation cap, so the answer cannot run past the end of the window. */
   numPredict: number | undefined
   contextLimits: { maxResults: number; maxTokens: number }
-  timings: { rewriteMs: number; retrievalMs: number; relevanceCheckMs: number }
+  timings: { rewriteMs: number; retrievalMs: number; relevanceCheckMs: number; libraryMs?: number }
+  /** Outpost: document search ran out of time (searchTimeoutMs) and was treated as empty. */
+  searchTimedOut?: boolean
+  /** Outpost: the context came from the offline library, not the knowledge base. */
+  fromLibrary?: boolean
   /**
    * The relevance floor this turn was retrieved under, and how many candidates
    * fell below it. `chunksBelowFloor > 0` with `retrieved.length === 0` is the

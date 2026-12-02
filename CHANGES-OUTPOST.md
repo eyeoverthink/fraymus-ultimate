@@ -1,0 +1,31 @@
+# Changes from Project NOMAD
+
+Fraymus Outpost is based on Project NOMAD `dev` at commit `11dc9dd` (v1.35.2, 2026-11-24). Every change is listed
+here, and each changed place in the code carries a comment starting with `Outpost:`.
+
+## 1. Models on a shared AI server cannot be deleted by accident
+- **Why:** with a remote Ollama configured, NOMAD's model page deleted models from that server, which other apps may
+  share (upstream issue #1699). The controller also answered "Model deleted" whether or not the delete worked.
+- **Change:** with a remote server configured, deleting a model is refused unless the new setting
+  `ai.allowRemoteModelDelete` is on (a switch in AI settings, shown only with a remote server). The delete route
+  now returns what really happened, and the page shows the reason when a model is not deleted.
+- **Files:** `admin/app/services/ollama_service.ts`, `admin/app/controllers/ollama_controller.ts`,
+  `admin/inertia/pages/settings/models.tsx`, `admin/types/kv_store.ts`, `admin/constants/kv_store.ts`,
+  `admin/app/controllers/settings_controller.ts`.
+
+## 2. Answers from the offline library, and no long wait on a slow knowledge base
+- **Why:** with a large knowledge base on a small machine (measured: 18.3 M vectors, 99 GB, 30 GB RAM) every
+  document search ran into the 60-second timeout, so every chat waited a minute and then answered without sources.
+  The Kiwix library holds the same books with a full-text index that answers in well under a second.
+- **Change:**
+  - Chat stops waiting for document search after 8 s and skips it for 10 minutes after a timeout
+    (`searchTimeoutMs`).
+  - When document search finds nothing (empty, switched off, failed or too slow), the best page from the offline
+    library is used as context and cited under Sources (`libraryFallback`, new setting `library.groundAnswers`, on by
+    default, switch in AI settings). A page is used only when its title shares a subject word with the question.
+  - The evaluation harness leaves both off, so retrieval scores stay comparable with upstream.
+- **Files:** `admin/app/services/library_search_service.ts` (new), `admin/app/utils/library_text.ts` (new),
+  `admin/app/services/rag_pipeline_service.ts`, `admin/app/controllers/ollama_controller.ts`, `admin/types/rag.ts`,
+  `admin/types/kv_store.ts`, `admin/constants/kv_store.ts`, `admin/inertia/pages/settings/models.tsx`,
+  `admin/app/controllers/settings_controller.ts`.
+- **Tests:** `admin/tests/unit/library_text.spec.ts`, `admin/tests/unit/library_fallback.spec.ts`.

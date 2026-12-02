@@ -159,6 +159,9 @@ export default class OllamaController {
       const trace = await this.ragPipelineService.buildPrompt(reqData.messages, reqData.model, {
         collection: collectionFilter ?? undefined,
         skipRetrieval: !ragEnabled,
+        // Outpost: never wait long for document search, and answer from the offline library when it finds nothing
+        searchTimeoutMs: 8000,
+        libraryFallback: (await KVStore.getValue('library.groundAnswers')) ?? true,
       })
       reqData.messages = trace.messages
       const numCtx = trace.numCtx
@@ -531,11 +534,8 @@ export default class OllamaController {
 
   async deleteModel({ request }: HttpContext) {
     const reqData = await request.validateUsing(modelNameSchema)
-    await this.ollamaService.deleteModel(reqData.model)
-    return {
-      success: true,
-      message: `Model deleted: ${reqData.model}`,
-    }
+    // Outpost: report what really happened (the service can refuse or fail; this used to answer success regardless)
+    return await this.ollamaService.deleteModel(reqData.model)
   }
 
   async dispatchModelDownload({ request }: HttpContext) {
