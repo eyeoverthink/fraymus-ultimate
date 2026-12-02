@@ -47,6 +47,6 @@ jobs:
           platforms: linux/amd64
           push: true
           tags: |
-            ghcr.io/crosstalk-solutions/project-nomad-translate:${{ inputs.version }}
-            ghcr.io/crosstalk-solutions/project-nomad-translate:v${{ inputs.version }}
-            ${{ inputs.tag_latest && 'ghcr.io/crosstalk-solutions/project-nomad-translate:latest' || '' }}
+            ghcr.io/eyeoverthink/fraymus-ultimate-translate:${{ inputs.version }}
+            ghcr.io/eyeoverthink/fraymus-ultimate-translate:v${{ inputs.version }}
+            ${{ inputs.tag_latest && 'ghcr.io/eyeoverthink/fraymus-ultimate-translate:latest' || '' }}

@@ -1,11 +1,11 @@
 {
-  "name": "project-nomad",
+  "name": "fraymus-ultimate",
   "version": "1.35.2",
-  "description": "Project NOMAD - an offline-first knowledge and education server.",
+  "description": "Fraymus Ultimate - an offline knowledge, education and AI server, based on Project NOMAD.",
   "main": "index.js",
   "scripts": {
     "test": "echo \"Error: no test specified\" && exit 1"
   },
-  "author": "Crosstalk Solutions, LLC",
+  "author": "Vaughn Scott (Fraymus Ultimate); Crosstalk Solutions, LLC (Project NOMAD)",
   "license": "Apache-2.0"
 }
