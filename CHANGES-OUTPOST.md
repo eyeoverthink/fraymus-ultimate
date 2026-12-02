@@ -75,3 +75,13 @@ here, and each changed place in the code carries a comment starting with `Outpos
   `admin/app/controllers/courses_controller.ts` (new), `admin/inertia/pages/settings/courses.tsx` (new),
   `admin/start/routes.ts`, `admin/inertia/layouts/SettingsLayout.tsx`.
 - **Tests:** `admin/tests/unit/courses.spec.ts`.
+
+## 5. Content lists come from this repository (1.0.1)
+- **Why:** the curated Wikipedia and library lists were read from Project NOMAD's repository, so a fix here never
+  reached installs. Two download links in the list had died (Kiwix replaced the editions) and were failing the
+  URL check.
+- **Change:** the content lists and the bundled mini Wikipedia are read from this repository. The React docs and
+  Hundred Rabbits entries now point at their 2026-11 editions. The offline map files still come from Project
+  NOMAD's maps repository, which this project does not host.
+- **Files:** `collections/kiwix-categories.json`, `admin/app/services/collection_manifest_service.ts`,
+  `admin/app/services/zim_service.ts`, `admin/app/services/docker_service.ts`.
