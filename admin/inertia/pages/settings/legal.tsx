@@ -4,7 +4,7 @@ import SettingsLayout from '~/layouts/SettingsLayout'
 export default function LegalPage() {
   return (
     <SettingsLayout>
-      <Head title="Legal Notices | Project NOMAD" />
+      <Head title="Legal Notices | Fraymus Ultimate" />
       <div className="xl:pl-72 w-full">
         <main className="px-12 py-6 max-w-4xl">
           <h1 className="text-4xl font-semibold mb-8">Legal Notices</h1>
@@ -12,7 +12,16 @@ export default function LegalPage() {
           {/* License Agreement */}
           <section className="mb-10">
             <h2 className="text-2xl font-semibold mb-4">License Agreement</h2>
-            <p className="text-text-primary mb-3">Copyright 2024-2026 Crosstalk Solutions, LLC</p>
+            {/* Fraymus Ultimate: a modified version of Project NOMAD (Apache-2.0 section 4) */}
+            <p className="text-text-primary mb-3">
+              Fraymus Ultimate is a modified version of Project NOMAD
+              (<a href="https://github.com/Crosstalk-Solutions/project-nomad" target="_blank" rel="noopener noreferrer" className="text-blue-600 hover:underline">github.com/Crosstalk-Solutions/project-nomad</a>).
+              Its changes are listed in CHANGES-OUTPOST.md in the source. &quot;Project NOMAD&quot; and the Crosstalk
+              Solutions names and marks belong to their owner; Crosstalk Solutions does not make, endorse or support
+              Fraymus Ultimate.
+            </p>
+            <p className="text-text-primary mb-3">Copyright 2026 Vaughn Scott (Fraymus Ultimate changes)</p>
+            <p className="text-text-primary mb-3">Copyright 2024-2026 Crosstalk Solutions, LLC (Project NOMAD)</p>
             <p className="text-text-primary mb-3">
               Licensed under the Apache License, Version 2.0 (the &quot;License&quot;);
               you may not use this file except in compliance with the License.
@@ -34,7 +43,7 @@ export default function LegalPage() {
           <section className="mb-10">
             <h2 className="text-2xl font-semibold mb-4">Third-Party Software Attribution</h2>
             <p className="text-text-primary mb-4">
-              Project NOMAD&trade; integrates the following open source projects. We are grateful to
+              Fraymus Ultimate, like Project NOMAD before it, integrates the following open source projects. We are grateful to
               their developers and communities:
             </p>
             <ul className="space-y-3 text-text-primary">
@@ -75,7 +84,7 @@ export default function LegalPage() {
           <section className="mb-10">
             <h2 className="text-2xl font-semibold mb-4">Privacy Statement</h2>
             <p className="text-text-primary mb-3">
-              Project NOMAD is designed with privacy as a core principle:
+              Fraymus Ultimate is designed with privacy as a core principle:
             </p>
             <ul className="list-disc list-inside space-y-2 text-text-primary">
               <li><strong>Zero Telemetry:</strong> NOMAD does not collect, transmit, or store any usage data, analytics, or telemetry.</li>
@@ -89,7 +98,7 @@ export default function LegalPage() {
           <section className="mb-10">
             <h2 className="text-2xl font-semibold mb-4">Content Disclaimer</h2>
             <p className="text-text-primary mb-3">
-              Project NOMAD provides tools to download and access content from third-party sources
+              Fraymus Ultimate provides tools to download and access content from third-party sources
               including Wikipedia, Wikibooks, medical references, educational platforms, and other
               publicly available resources.
             </p>
@@ -127,7 +136,7 @@ export default function LegalPage() {
           <section className="mb-10">
             <h2 className="text-2xl font-semibold mb-4">Data Storage</h2>
             <p className="text-text-primary mb-3">
-              All data associated with Project NOMAD is stored locally on your device:
+              All data associated with Fraymus Ultimate is stored locally on your device:
             </p>
             <ul className="list-disc list-inside space-y-2 text-text-primary">
               <li><strong>Installation Directory:</strong> /opt/project-nomad</li>
