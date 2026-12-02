@@ -57,3 +57,21 @@ here, and each changed place in the code carries a comment starting with `Outpos
   `admin/app/controllers/ollama_controller.ts`, `admin/start/routes.ts`, `admin/inertia/lib/api.ts`,
   `admin/inertia/pages/settings/models.tsx`.
 - **Tests:** `admin/tests/unit/host_ai.spec.ts`.
+
+## 4. Courses: add a course's outline without its videos, download one lesson at a time
+- **Why:** NOMAD installs the Education Platform (Kolibri) but cannot manage its courses. A whole course can be
+  huge (Khan Academy English – US: 67.8 GB, 27,701 resources), and Kolibri hides every lesson whose files are not
+  on the device. The course's outline — topics, titles, the teachers' descriptions — is a small database (about
+  120 MB for that course).
+- **Change:** a **Courses** page (Settings → Courses):
+  - search Kolibri Studio's free catalogue (needs the internet), with each course's full size;
+  - **Add outline only** runs `kolibri manage importchannel network <id>` inside Kolibri's container;
+  - search every lesson on the machine, including those whose videos are not downloaded (Kolibri's
+    `no_available_filtering`), ranked so the lesson naming the subject comes before the units around it;
+  - open a lesson to read its description and its videos' descriptions;
+  - **Download this lesson for learners** runs `kolibri manage importcontent network <channel> --node_ids <id>`.
+  Commands are argument lists and ids are checked as 32 hex characters, so no input reaches a shell.
+- **Files:** `admin/app/utils/courses.ts`, `admin/app/services/courses_service.ts`,
+  `admin/app/controllers/courses_controller.ts` (new), `admin/inertia/pages/settings/courses.tsx` (new),
+  `admin/start/routes.ts`, `admin/inertia/layouts/SettingsLayout.tsx`.
+- **Tests:** `admin/tests/unit/courses.spec.ts`.

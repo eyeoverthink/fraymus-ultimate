@@ -8,6 +8,7 @@
 */
 import BenchmarkController from '#controllers/benchmark_controller'
 import ChatsController from '#controllers/chats_controller'
+import CoursesController from '#controllers/courses_controller'
 import ConditionsController from '#controllers/conditions_controller'
 import DocsController from '#controllers/docs_controller'
 import DrugReferenceController from '#controllers/drug_reference_controller'
@@ -149,8 +150,23 @@ router
     router.get('/benchmark', [SettingsController, 'benchmark'])
     router.get('/support', [SettingsController, 'support'])
     router.get('/advanced', [SettingsController, 'advanced'])
+    // Fraymus Ultimate: course outlines without their videos
+    router.get('/courses', [CoursesController, 'page'])
   })
   .prefix('/settings')
+
+// Fraymus Ultimate: Courses (Kolibri outlines, lesson search, per-lesson downloads)
+router
+  .group(() => {
+    router.get('/installed', [CoursesController, 'installed'])
+    router.get('/catalog', [CoursesController, 'catalog'])
+    router.get('/search', [CoursesController, 'search'])
+    router.get('/lessons/:id', [CoursesController, 'lesson'])
+    router.post('/outline', [CoursesController, 'importOutline'])
+    router.post('/lessons/:id/download', [CoursesController, 'importLesson'])
+    router.get('/jobs', [CoursesController, 'jobs'])
+  })
+  .prefix('/api/courses')
 
 router
   .group(() => {
