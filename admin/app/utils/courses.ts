@@ -127,3 +127,90 @@ export function rankLessons(results: Record<string, any>[], query: string, limit
     .sort((a, b) => hits(b.title) - hits(a.title) || b.path.length - a.path.length)
     .slice(0, limit)
 }
+
+export type TopicSize = {
+  /** resources (videos, exercises, articles…) under the topic */
+  resources: number
+  /** of those, how many still need downloading */
+  toDownload: number
+  /** bytes a download would fetch: each missing file counted once (a file shared by two lessons is fetched once) */
+  bytes: number
+  files: number
+  kinds: Record<string, number>
+}
+export type SizedChild = { id: string; title: string } & TopicSize
+
+const sizeOf = (leaves: Record<string, any>[]): TopicSize => {
+  const files = new Map<string, number>()
+  const kinds: Record<string, number> = {}
+  let toDownload = 0
+  for (const n of leaves) {
+    kinds[n.kind] = (kinds[n.kind] || 0) + 1
+    if (!n.available) toDownload++
+    for (const f of n.files || [])
+      if (!f.available && f.checksum) files.set(String(f.checksum), Number(f.file_size) || 0)
+  }
+  let bytes = 0
+  for (const b of files.values()) bytes += b
+  return { resources: leaves.length, toDownload, bytes, files: files.size, kinds }
+}
+
+/**
+ * What downloading a topic would fetch, from Kolibri's `contentnode/?descendant_of=<topic>` listing, overall and for
+ * each child topic (so the page can show a unit's lessons with their sizes from one request). Checked 2026-12-02
+ * against Kolibri's own import calculation (`get_import_export_data`) on four Khan Academy topics: the same file
+ * counts and bytes. Pure.
+ */
+export function topicSize(
+  rootId: string,
+  descendants: Record<string, any>[]
+): TopicSize & { children: SizedChild[] } {
+  const byId = new Map(descendants.map((n) => [n.id, n]))
+  const leaves = descendants.filter((n) => n.kind !== 'topic')
+  // the root's direct child each leaf sits under
+  const branchOf = (n: Record<string, any>): string | null => {
+    let cur: Record<string, any> | undefined = n
+    for (let i = 0; i < 64 && cur; i++) {
+      if (cur.parent === rootId) return cur.id
+      cur = byId.get(cur.parent)
+    }
+    return null
+  }
+  const groups = new Map<string, Record<string, any>[]>()
+  for (const l of leaves) {
+    const b = branchOf(l)
+    if (!b || b === l.id) continue
+    if (!groups.has(b)) groups.set(b, [])
+    groups.get(b)!.push(l)
+  }
+  const children = descendants
+    .filter((n) => n.kind === 'topic' && n.parent === rootId)
+    .sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0))
+    .map((t) => ({ id: t.id, title: tidy(t.title), ...sizeOf(groups.get(t.id) || []) }))
+  return { ...sizeOf(leaves), children }
+}
+
+/** Free bytes from the last line of `df -Pk <dir>` (POSIX format: 1K-blocks used available …). Pure. */
+export function parseDfFree(text: string): number | null {
+  const line = String(text || '')
+    .trim()
+    .split(/\r?\n/)
+    .pop()
+  const cols = (line || '').trim().split(/\s+/)
+  const avail = Number(cols[3])
+  return cols.length >= 6 && Number.isFinite(avail) ? avail * 1024 : null
+}
+
+/** Space left free after a download, so a course never fills the disk Kolibri shares with everything else. */
+export const KEEP_FREE_BYTES = 2e9
+
+export function fitsOnDisk(bytes: number, freeBytes: number | null) {
+  if (freeBytes === null) return { fits: true, unknown: true }
+  return { fits: bytes + KEEP_FREE_BYTES <= freeBytes, unknown: false }
+}
+
+export function formatBytes(n: number): string {
+  if (n < 1e6) return `${Math.max(0, Math.round(n / 1e3))} KB`
+  if (n < 1e9) return `${(n / 1e6).toFixed(n < 1e8 ? 1 : 0)} MB`
+  return `${(n / 1e9).toFixed(1)} GB`
+}

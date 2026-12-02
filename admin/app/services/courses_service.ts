@@ -12,7 +12,13 @@ import { DockerService } from '#services/docker_service'
 import Service from '#models/service'
 import { SERVICE_NAMES } from '../../constants/service_names.js'
 import {
+  fitsOnDisk,
+  formatBytes,
   importLessonCmd,
+  parseDfFree,
+  topicSize,
+  type SizedChild,
+  type TopicSize,
   importOutlineCmd,
   isNodeId,
   lessonOf,
@@ -37,6 +43,8 @@ export type CourseJob = {
   finishedAt?: number
   exitCode?: number | null
   tail: string
+  /** bytes the download was expected to fetch (lesson/topic downloads) */
+  bytes?: number
 }
 const jobs = new Map<string, CourseJob>()
 
@@ -119,21 +127,80 @@ export class CoursesService {
     return rankLessons(d.results || [], q, limit)
   }
 
-  async lesson(
-    id: string
-  ): Promise<Lesson & { channelId: string; children: { id: string; title: string }[] }> {
+  /** Everything under a topic, outline included (Kolibri answers one array; no paging). */
+  private async descendants(id: string): Promise<Record<string, any>[]> {
+    const d = await this.get(`/api/content/contentnode/?descendant_of=${id}&${ALL}`)
+    return Array.isArray(d) ? d : d?.results || []
+  }
+
+  /** Free space where Kolibri keeps content, read inside its container; null when it cannot be read. */
+  private async freeBytes(): Promise<number | null> {
+    try {
+      const out = await this.execText(['sh', '-c', 'df -Pk "${KOLIBRI_HOME:-/kolibri}"'])
+      return parseDfFree(out)
+    } catch (e) {
+      logger.warn(`[Courses] free space unknown: ${e instanceof Error ? e.message : e}`)
+      return null
+    }
+  }
+
+  async lesson(id: string): Promise<
+    Lesson & {
+      channelId: string
+      children: SizedChild[]
+      size: TopicSize & { freeBytes: number | null; fits: boolean; label: string }
+    }
+  > {
     if (!isNodeId(id))
       throw Object.assign(new Error('a lesson id is 32 hex characters'), { status: 400 })
-    const node = await this.get(`/api/content/contentnode/${id}/?${ALL}`)
-    const page = await this.get(`/api/content/contentnode/?parent=${id}&max_results=200&${ALL}`)
-    const kids = page.results || []
+    const [node, page, below, free] = await Promise.all([
+      this.get(`/api/content/contentnode/${id}/?${ALL}`),
+      this.get(`/api/content/contentnode/?parent=${id}&max_results=200&${ALL}`),
+      this.descendants(id),
+      this.freeBytes(),
+    ])
+    const kids = Array.isArray(page) ? page : page.results || []
+    const size = topicSize(id, below)
+    const fit = fitsOnDisk(size.bytes, free)
     return {
       ...lessonOf(node, kids),
       channelId: node.channel_id,
-      children: kids
-        .filter((k: any) => k.kind === 'topic')
-        .map((k: any) => ({ id: k.id, title: String(k.title || '') })),
+      children: size.children,
+      size: {
+        resources: size.resources,
+        toDownload: size.toDownload,
+        bytes: size.bytes,
+        files: size.files,
+        kinds: size.kinds,
+        freeBytes: free,
+        fits: fit.fits,
+        label: formatBytes(size.bytes),
+      },
     }
+  }
+
+  /** Run a command in Kolibri's container and return what it printed. */
+  private async execText(cmd: string[]): Promise<string> {
+    const containers = await this.docker.docker.listContainers({ all: false })
+    const info = containers.find((c) => c.Names.includes(`/${KOLIBRI}`))
+    if (!info) throw new Error('the Education Platform (Kolibri) is not running')
+    const exec = await this.docker.docker
+      .getContainer(info.Id)
+      .exec({ Cmd: cmd, AttachStdout: true, AttachStderr: true, Tty: true })
+    const stream = await exec.start({ Tty: true })
+    return new Promise((resolve, reject) => {
+      let out = ''
+      const t = setTimeout(() => reject(new Error('timed out')), 10_000)
+      stream.on('data', (c: Buffer) => (out += c.toString()))
+      stream.on('end', () => {
+        clearTimeout(t)
+        resolve(out)
+      })
+      stream.on('error', (e: Error) => {
+        clearTimeout(t)
+        reject(e)
+      })
+    })
   }
 
   /** Run `kolibri manage …` in Kolibri's container as a background job. */
@@ -193,12 +260,25 @@ export class CoursesService {
     )
   }
 
-  /** Download one lesson's content (its videos, articles, exercises), so learners see it. */
+  /**
+   * Download a lesson's or a whole topic's content (videos, articles, exercises), so learners see it. Kolibri's
+   * importcontent takes everything under the node. Refused when it would leave less than 2 GB free.
+   */
   async importLesson(nodeId: string): Promise<CourseJob> {
-    const l = await this.lesson(nodeId)
-    const cmd = importLessonCmd(l.channelId, nodeId)
     const running = [...jobs.values()].find((j) => j.status === 'running' && j.nodeId === nodeId)
     if (running) return running
+    const l = await this.lesson(nodeId)
+    if (l.size.toDownload === 0 && l.size.resources > 0)
+      throw Object.assign(new Error(`"${l.title}" is already on this machine.`), { status: 409 })
+    if (!l.size.fits)
+      throw Object.assign(
+        new Error(
+          `"${l.title}" needs ${l.size.label} and only ${formatBytes(l.size.freeBytes ?? 0)} is free ` +
+            `(2 GB is always left free). Pick a smaller topic or free some space.`
+        ),
+        { status: 507 }
+      )
+    const cmd = importLessonCmd(l.channelId, nodeId)
     return this.run(
       {
         id: `lesson-${nodeId}-${Date.now()}`,
@@ -209,6 +289,7 @@ export class CoursesService {
         status: 'running',
         startedAt: Date.now(),
         tail: '',
+        bytes: l.size.bytes,
       },
       cmd
     )
