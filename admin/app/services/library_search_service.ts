@@ -16,6 +16,7 @@ import Service from '#models/service'
 import { SERVICE_NAMES } from '../../constants/service_names.js'
 import type { RetrievedChunk } from '../../types/rag.js'
 import { decodeEntities, openingText, contentWords, pickBest } from '../utils/library_text.js'
+import { normName } from '../utils/places.js'
 
 // 10 s: one lookup is well under a second on a quiet machine, but seen live at over 4 s while an abandoned
 // knowledge-base search was still loading the disk
@@ -121,6 +122,56 @@ export class LibrarySearchService {
    * The best page for a question as a retrieved chunk, or null: among the first five hits, the one whose title holds
    * the most of the question's content words — at least one, or nothing is returned.
    */
+  /**
+   * Coordinates of a place from its article in the library's encyclopedia: the article whose title is the name
+   * (title suggestions, so redirects resolve), read for its `<span class="geo">lat; lon</span>`. Null when none.
+   */
+  async coords(
+    name: string
+  ): Promise<{ title: string; lat: number; lon: number; book: string } | null> {
+    try {
+      const wanted = normName(name)
+      if (!wanted) return null
+      const catalog = await this.books()
+      const wiki = catalog
+        .filter((b) => /wikipedia/i.test(b.content) && b.fullText)
+        .sort((a, b) => b.updated.localeCompare(a.updated))[0]
+      if (!wiki) return null
+      const body = await this.get(
+        `/suggest?content=${encodeURIComponent(wiki.content)}&term=${encodeURIComponent(name)}&count=10`
+      )
+      let list: { kind?: string; path?: string; value?: string }[] = []
+      try {
+        list = JSON.parse(body)
+      } catch {
+        return null
+      }
+      const hit = list.find(
+        (x) => x.kind === 'path' && x.path && normName(decodeEntities(x.value || '')) === wanted
+      )
+      if (!hit?.path) return null
+      const html = await this.get(
+        `/content/${wiki.content}/${hit.path.split('/').map(encodeURIComponent).join('/')}`
+      )
+      const m = html.match(
+        /<span class="geo"[^>]*>\s*(-?\d+(?:\.\d+)?)\s*;\s*(-?\d+(?:\.\d+)?)\s*<\/span>/
+      )
+      return m
+        ? {
+            title: decodeEntities(hit.value || name),
+            lat: Number(m[1]),
+            lon: Number(m[2]),
+            book: wiki.title,
+          }
+        : null
+    } catch (error) {
+      logger.warn(
+        `[Library] no coordinates for "${name}": ${error instanceof Error ? error.message : error}`
+      )
+      return null
+    }
+  }
+
   async ground(question: string): Promise<RetrievedChunk | null> {
     const t0 = Date.now()
     try {

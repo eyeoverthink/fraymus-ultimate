@@ -164,6 +164,7 @@ export default class OllamaController {
         // Outpost: never wait long for document search, and answer from the offline library when it finds nothing
         searchTimeoutMs: 8000,
         libraryFallback: (await KVStore.getValue('library.groundAnswers')) ?? true,
+        placeLookup: (await KVStore.getValue('library.placeAnswers')) ?? true,
       })
       reqData.messages = trace.messages
       const numCtx = trace.numCtx

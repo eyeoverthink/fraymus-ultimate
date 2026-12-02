@@ -85,3 +85,22 @@ here, and each changed place in the code carries a comment starting with `Outpos
   NOMAD's maps repository, which this project does not host.
 - **Files:** `collections/kiwix-categories.json`, `admin/app/services/collection_manifest_service.ts`,
   `admin/app/services/zim_service.ts`, `admin/app/services/docker_service.ts`.
+
+## 6. Place questions answered from the offline maps (1.1.0)
+- **Why:** NOMAD stores offline maps, but the assistant cannot use them; "where is Bell Rock?" or "how far is it
+  from Sedona?" was answered from the model's memory, if at all.
+- **Change:**
+  - Questions like "where is X [near Y]", "how far is X from Y", "distance between X and Y" and "what is around
+    X" are recognised.
+  - The place is looked up, in order: in the map's own names near Y (peaks, parks, neighbourhoods), among the
+    towns on every installed map, then in the offline encyclopedia's coordinates.
+  - The assistant is given the place's position, its distance and direction from Y, and named places within 5 km,
+    as a cited source ("offline map (Protomaps © OpenStreetMap contributors)").
+  - The maps are read from disk with a small PMTiles/MVT reader (no new dependency), only the tiles needed.
+  - A new setting, `library.placeAnswers` (on by default), has a switch in AI settings.
+- **Files:** `admin/app/utils/pmtiles.ts`, `admin/app/utils/places.ts`, `admin/app/services/place_lookup_service.ts`
+  (new), `admin/app/services/library_search_service.ts` (coords), `admin/app/services/rag_pipeline_service.ts`,
+  `admin/app/controllers/ollama_controller.ts`, `admin/app/controllers/settings_controller.ts`,
+  `admin/inertia/pages/settings/models.tsx`, `admin/types/rag.ts`, `admin/types/kv_store.ts`,
+  `admin/constants/kv_store.ts`.
+- **Tests:** `admin/tests/unit/places.spec.ts`.

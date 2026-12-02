@@ -5,6 +5,7 @@ import { RagService } from '#services/rag_service'
 import { RelevanceJudgeService } from '#services/relevance_judge_service'
 import { TokenCalibrationService } from '#services/token_calibration_service'
 import { LibrarySearchService } from '#services/library_search_service'
+import { PlaceLookupService } from '#services/place_lookup_service'
 import { inject } from '@adonisjs/core'
 import logger from '@adonisjs/core/services/logger'
 import {
@@ -51,6 +52,8 @@ export class RagPipelineService {
 
   /** Outpost: the offline library, asked when document search finds nothing. Replaceable in tests. */
   library: Pick<LibrarySearchService, 'ground'> = new LibrarySearchService()
+  /** Fraymus Ultimate: place questions answered from the offline maps. Replaceable in tests. */
+  places: Pick<PlaceLookupService, 'ground'> = new PlaceLookupService()
   /** Outpost: after a search runs out of time, skip document search for a while instead of waiting every chat. */
   private static searchSlowUntil = 0
   static readonly SLOW_SEARCH_BACKOFF_MS = 10 * 60_000
@@ -212,6 +215,19 @@ export class RagPipelineService {
             trace.chunksRejectedByCheck = verdict.rejected
             trace.timings.relevanceCheckMs = verdict.ms
           }
+        }
+      }
+    }
+
+    // --- Fraymus Ultimate: a place question answered from the offline maps -----
+    if (opts.placeLookup && !opts.oracleContext) {
+      const question = conversation.filter((m) => m.role === 'user').pop()?.content
+      if (typeof question === 'string' && question.trim()) {
+        const place = await this.places.ground(question)
+        if (place) {
+          relevantDocs = [place, ...relevantDocs]
+          trace.retrieved = relevantDocs
+          trace.fromPlaces = true
         }
       }
     }

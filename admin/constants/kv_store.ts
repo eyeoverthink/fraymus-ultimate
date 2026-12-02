@@ -21,6 +21,7 @@ export const SETTINGS_KEYS: KVStoreKey[] = [
     'rag.defaultIngestPolicy',
     'rag.enabled',
     'library.groundAnswers',
+    'library.placeAnswers',
     'rag.minRelevance',
     'rag.relevanceCheck',
     'autoUpdate.enabled',

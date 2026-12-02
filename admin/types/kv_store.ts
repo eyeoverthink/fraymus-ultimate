@@ -11,6 +11,8 @@ export const KV_STORE_SCHEMA = {
   'rag.enabled':                'boolean',
   // Outpost: answer from the offline library when document search finds nothing (default on)
   'library.groundAnswers':      'boolean',
+  // Fraymus Ultimate: answer "where is / how far / what is around" from the offline maps (default on)
+  'library.placeAnswers':       'boolean',
   // Outpost: the knowledge base embedder's output for a fixed sentence, to tell a faithful copy from a different build
   'rag.embedderFingerprint':    'string',
   // Relevance floor for retrieved chunks, as a stringified number in [0,1]

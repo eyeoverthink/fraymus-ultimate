@@ -123,6 +123,8 @@ export type PipelineOptions = {
    *  offline library's best page instead (LibrarySearchService). Off unless set; chat sets it from
    *  `library.groundAnswers`, the eval harness leaves it off so retrieval scores stay comparable. */
   libraryFallback?: boolean
+  /** Fraymus Ultimate: answer place questions from the offline maps (PlaceLookupService). Off unless set. */
+  placeLookup?: boolean
   /** Outpost: give up on document search after this long (ms) and treat it as empty. Unset = no limit. */
   searchTimeoutMs?: number
   /** Override where the retrieved-context block sits. Defaults to RAG_PLACEMENT;
@@ -163,6 +165,8 @@ export type PipelineTrace = {
   searchTimedOut?: boolean
   /** Outpost: the context came from the offline library, not the knowledge base. */
   fromLibrary?: boolean
+  /** Fraymus Ultimate: a place answer from the offline maps was added. */
+  fromPlaces?: boolean
   /**
    * The relevance floor this turn was retrieved under, and how many candidates
    * fell below it. `chunksBelowFloor > 0` with `retrieved.length === 0` is the

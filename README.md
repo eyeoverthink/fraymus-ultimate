@@ -22,6 +22,7 @@ made, endorsed or supported by Crosstalk Solutions.
 | **AI server shared with other apps** | Deleting a model in NOMAD deletes it from the shared server | Refused unless you switch on "Allow deleting models on the remote server" |
 | **Using an AI already on the machine** | Not detected | "Find AI already on this machine" |
 | **Switching AI servers** | Search model not checked; a different one returns wrong documents silently | Checked by what it outputs; missing → copied over offline; different → you confirm |
+| **"Where is …" and "how far is … from …"** | Answered from the model's memory | Looked up in your offline maps and encyclopedia, with distance and direction, and cited |
 | **Courses** | Install Kolibri; manage courses inside it | Add a course's outline without its videos (Khan Academy English: about 120 MB instead of 67.8 GB), search every lesson, download one lesson at a time |
 | **When a setting fails to save** | "An internal error occurred" | The server's actual reason |
 

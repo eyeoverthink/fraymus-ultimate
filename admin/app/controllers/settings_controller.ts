@@ -81,6 +81,7 @@ export default class SettingsController {
     const ragEnabled = await KVStore.getValue('rag.enabled')
     // Outpost settings
     const libraryGroundAnswers = await KVStore.getValue('library.groundAnswers')
+    const libraryPlaceAnswers = await KVStore.getValue('library.placeAnswers')
     const allowRemoteModelDelete = await KVStore.getValue('ai.allowRemoteModelDelete')
     const contextWindow = await KVStore.getValue('ai.contextWindow')
     const minRelevance = await KVStore.getValue('rag.minRelevance')
@@ -112,6 +113,7 @@ export default class SettingsController {
           tasksModel: tasksModel ?? '',
           ragEnabled: ragEnabled ?? true,
           libraryGroundAnswers: libraryGroundAnswers ?? true,
+          libraryPlaceAnswers: libraryPlaceAnswers ?? true,
           allowRemoteModelDelete: allowRemoteModelDelete ?? false,
           contextWindow: contextWindow ?? 'auto',
           // Sent as the resolved number so the select can match an option

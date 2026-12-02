@@ -29,7 +29,7 @@ export default function ModelsPage(props: {
   models: {
     availableModels: NomadOllamaModel[]
     installedModels: NomadInstalledModel[]
-    settings: { chatSuggestionsEnabled: boolean; aiAssistantCustomName: string; remoteOllamaUrl: string; ollamaFlashAttention: boolean; autoThinking: boolean; tasksModel: string; ragEnabled: boolean; libraryGroundAnswers: boolean; allowRemoteModelDelete: boolean; contextWindow: string; minRelevance: number; relevanceCheck: boolean; responseStyle: string }
+    settings: { chatSuggestionsEnabled: boolean; aiAssistantCustomName: string; remoteOllamaUrl: string; ollamaFlashAttention: boolean; autoThinking: boolean; tasksModel: string; ragEnabled: boolean; libraryGroundAnswers: boolean; libraryPlaceAnswers: boolean; allowRemoteModelDelete: boolean; contextWindow: string; minRelevance: number; relevanceCheck: boolean; responseStyle: string }
     /** Effective window per installed model, as resolved by ContextWindowService. */
     resolvedContextWindows?: Record<string, number>
   }
@@ -53,6 +53,7 @@ export default function ModelsPage(props: {
   // Outpost settings
   const [libraryGroundAnswers, setLibraryGroundAnswers] = useState(props.models.settings.libraryGroundAnswers)
   const [allowRemoteModelDelete, setAllowRemoteModelDelete] = useState(props.models.settings.allowRemoteModelDelete)
+  const [libraryPlaceAnswers, setLibraryPlaceAnswers] = useState(props.models.settings.libraryPlaceAnswers)
   const [tasksModel, setTasksModel] = useState(props.models.settings.tasksModel)
   const [contextWindow, setContextWindow] = useState(props.models.settings.contextWindow)
   const [minRelevance, setMinRelevance] = useState(String(props.models.settings.minRelevance))
@@ -390,6 +391,15 @@ export default function ModelsPage(props: {
                 }}
                 label="Answer from the offline library"
                 description="When the knowledge base has nothing on a question (or is off, or too slow), look it up in your offline library (Wikipedia, medical and repair books) and cite the page used. Uses the library's own search, so it adds well under a second."
+              />
+              <Switch
+                checked={libraryPlaceAnswers}
+                onChange={(newVal) => {
+                  setLibraryPlaceAnswers(newVal)
+                  updateSettingMutation.mutate({ key: 'library.placeAnswers', value: newVal })
+                }}
+                label="Answer place questions from the offline maps"
+                description="For questions like “where is …”, “how far is … from …” or “what is around …”, look the place up in your offline maps and encyclopedia and cite it."
               />
               {remoteOllamaUrl && (
                 <Switch
