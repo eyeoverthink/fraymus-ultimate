@@ -160,13 +160,34 @@ router
 // Fraymus Ultimate: Courses (Kolibri outlines, lesson search, per-lesson downloads)
 router
   .group(() => {
-    router.get('/installed', [CoursesController, 'installed'])
-    router.get('/catalog', [CoursesController, 'catalog'])
-    router.get('/search', [CoursesController, 'search'])
-    router.get('/lessons/:id', [CoursesController, 'lesson'])
-    router.post('/outline', [CoursesController, 'importOutline'])
-    router.post('/lessons/:id/download', [CoursesController, 'importLesson'])
-    router.get('/jobs', [CoursesController, 'jobs'])
+    documented(router.get('/installed', [CoursesController, 'installed']), {
+      summary: "Courses on this machine (outline or more)",
+      tags: ['courses'],
+    })
+    documented(router.get('/catalog', [CoursesController, 'catalog']), {
+      summary: "Search Kolibri Studio's free course catalogue (needs the internet)",
+      tags: ['courses'],
+    })
+    documented(router.get('/search', [CoursesController, 'search']), {
+      summary: "Search every lesson of the installed courses",
+      tags: ['courses'],
+    })
+    documented(router.get('/lessons/:id', [CoursesController, 'lesson']), {
+      summary: "A lesson or topic: its teaching, its subtopics, and what downloading it would fetch and the free space",
+      tags: ['courses'],
+    })
+    documented(router.post('/outline', [CoursesController, 'importOutline']), {
+      summary: "Add a course's outline (titles and descriptions, no videos)",
+      tags: ['courses'],
+    })
+    documented(router.post('/lessons/:id/download', [CoursesController, 'importLesson']), {
+      summary: "Download a lesson's or a whole topic's content for learners (refused if it would leave under 2 GB free)",
+      tags: ['courses'],
+    })
+    documented(router.get('/jobs', [CoursesController, 'jobs']), {
+      summary: "Recent outline and download jobs",
+      tags: ['courses'],
+    })
   })
   .prefix('/api/courses')
 

@@ -150,3 +150,30 @@ here, and each changed place in the code carries a comment starting with `Outpos
 - **Files:** `admin/app/utils/grounded_quotes.ts` (new), `admin/app/controllers/ollama_controller.ts`,
   `admin/types/chat.ts`, `admin/inertia/components/chat/ChatMessageBubble.tsx`.
 - **Tests:** `admin/tests/unit/grounded_quotes.spec.ts` (built from the live answers of 2026-12-02).
+
+## 9. Courses: download a whole topic, with its size shown first (1.3.0)
+- **Why:** Courses could add a course's outline and download one lesson at a time. The full Khan Academy
+  English–US channel is 67.8 GB, so people need to take a unit or a topic at once and know what it costs first.
+- **Change:**
+  - Opening a topic lists its subtopics, each with what it holds and its size ("11 videos, 4 exercises · 15.9 MB").
+  - The download button names the size and the free space where Kolibri keeps content, read with `df` inside its
+    container.
+  - The size comes from Kolibri's `contentnode/?descendant_of=<topic>` listing: every file not yet on the device,
+    each counted once, in about 0.1 s. On four Khan Academy topics it matched Kolibri's own import calculation
+    (`get_import_export_data`) exactly, in files and bytes.
+  - A download that would leave less than 2 GB free is refused, and anything over 1 GB asks first. A topic already
+    on the machine says so instead of downloading again.
+- **Files:** `admin/app/utils/courses.ts`, `admin/app/services/courses_service.ts`,
+  `admin/inertia/pages/settings/courses.tsx`.
+- **Tests:** `admin/tests/unit/courses.spec.ts`. It checks a real Kolibri listing
+  (`admin/tests/fixtures/kolibri-ms-biology-descendants.json`) against Kolibri's own numbers.
+
+## 10. Housekeeping (1.3.0)
+- The too-large knowledge base warning gave the compact size twice when storage was already compact.
+- NOMAD's chat controller tests had a fake Ollama service without `getModelInfo`, which the controller calls on
+  every chat. With a database present, two of the three failing tests pass again.
+- The seven Courses API routes had no OpenAPI entry, so NOMAD's "every /api route is documented" test failed.
+  Each now has a summary under the `courses` tag, and they appear in the API Reference page.
+- **Test results with a database** (MySQL 8.4 + Redis, migrations run, NOMAD's whole Japa unit suite): stock
+  NOMAD 1.35.2 passes 78 of 84. This release's result is in the release notes. NOMAD's own CI only builds, so
+  these tests are not run upstream.
