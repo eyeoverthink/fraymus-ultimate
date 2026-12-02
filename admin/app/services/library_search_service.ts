@@ -12,6 +12,7 @@
  */
 import logger from '@adonisjs/core/services/logger'
 import { DockerService } from '#services/docker_service'
+import Service from '#models/service'
 import { SERVICE_NAMES } from '../../constants/service_names.js'
 import type { RetrievedChunk } from '../../types/rag.js'
 import { decodeEntities, openingText, contentWords, pickBest } from '../utils/library_text.js'
@@ -20,6 +21,31 @@ const TIMEOUT_MS = 4000
 const CATALOG_TTL_MS = 10 * 60_000
 const PAGE_CHARS = 2500
 const SAFE_SEGMENT = /^[^/\\]+$/
+
+/**
+ * The library's address as seen from this container. getServiceURL() returns the port the *browser* uses (8090),
+ * but inside the Docker network the Kiwix container listens on its own exposed port (8080) — seen live: "fetch
+ * failed" on 8090, 200 on 8080. In production read that port from the service's container config; in development
+ * (everything on localhost) the browser URL is right. OUTPOST_KIWIX_URL overrides both.
+ */
+async function kiwixInternalUrl(): Promise<string | null> {
+  if (process.env.OUTPOST_KIWIX_URL) return process.env.OUTPOST_KIWIX_URL
+  if (process.env.NODE_ENV !== 'production')
+    return new DockerService().getServiceURL(SERVICE_NAMES.KIWIX)
+  const svc = await Service.query()
+    .where('service_name', SERVICE_NAMES.KIWIX)
+    .andWhere('installed', true)
+    .first()
+  if (!svc) return null
+  let port = '8080'
+  try {
+    const exposed = Object.keys(JSON.parse(svc.container_config || '{}')?.ExposedPorts || {})[0]
+    if (exposed) port = exposed.split('/')[0]
+  } catch {
+    // a malformed config keeps kiwix-serve's default port
+  }
+  return `http://${SERVICE_NAMES.KIWIX}:${port}`
+}
 
 type Book = { content: string; title: string; language: string; fullText: boolean; updated: string }
 type Hit = { book: string; title: string; key: string }
@@ -31,8 +57,7 @@ export class LibrarySearchService {
 
   constructor(
     private fetchImpl: typeof fetch = fetch,
-    private resolveBase: () => Promise<string | null> = async () =>
-      new DockerService().getServiceURL(SERVICE_NAMES.KIWIX)
+    private resolveBase: () => Promise<string | null> = kiwixInternalUrl
   ) {}
 
   private async get(path: string): Promise<string> {

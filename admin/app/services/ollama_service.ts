@@ -200,6 +200,15 @@ function toNativeMessages(messages: ChatInput['messages']): Array<{
   })
 }
 
+/** Outpost: a URL's host for messages, never its path (which may hold a token). */
+function remoteHost(url: string): string {
+  try {
+    return new URL(url).host
+  } catch {
+    return 'the configured server'
+  }
+}
+
 @inject()
 export class OllamaService {
   private openai: OpenAI | null = null
@@ -982,7 +991,8 @@ export class OllamaService {
     if (remote && !(await KVStore.getValue('ai.allowRemoteModelDelete'))) {
       return {
         success: false,
-        message: `"${modelName}" is on the remote AI server (${remote}), which other apps may share. It was not deleted. To allow deleting models there, turn on "Allow deleting models on the remote server" in AI settings.`,
+        // the host only: a remote URL can carry a secret in its path (seen live: a bridge's /k/<token>/)
+        message: `"${modelName}" is on the remote AI server (${remoteHost(remote)}), which other apps may share. It was not deleted. To allow deleting models there, turn on "Allow deleting models on the remote server" in AI settings.`,
       }
     }
 
