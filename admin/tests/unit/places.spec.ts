@@ -34,6 +34,11 @@ test('place questions are recognised; searches and other questions are not', () 
     name: 'Old Town',
     near: null,
   })
+  assert.deepEqual(parsePlaceQuestion("What's around Old Town near Edinburgh?"), {
+    kind: 'around',
+    name: 'Old Town',
+    near: 'Edinburgh',
+  })
   assert.equal(
     parsePlaceQuestion('Where is the nearest hospital?'),
     null,
@@ -71,12 +76,14 @@ test('distance and direction, and the sentences the assistant is given', () => {
     [
       { name: 'Courthouse Butte', kind: 'peak', lat: 34.8085, lon: -111.7575 },
       { name: 'Far Away', kind: 'peak', lat: 35.5, lon: -111.7 },
+      { name: 'Courthouse Vista', kind: 'parking', lat: 34.806, lon: -111.767 },
     ]
   )
   assert.match(text, /^Bell Rock is a peak at latitude 34\.80029/)
   assert.match(text, /km S of Sedona \(straight-line distance/)
   assert.match(text, /Courthouse Butte \(peak, /)
   assert.doesNotMatch(text, /Far Away/, 'only places within 5 km')
+  assert.doesNotMatch(text, /Courthouse Vista/, 'a car park is not a landmark')
 })
 
 // ── the map reader, against bytes built by hand ──

@@ -29,7 +29,13 @@ export function parsePlaceQuestion(question: string): PlaceAsk | null {
   m = q.match(/\bdirections?\s+to\s+(.+?)\s+from\s+(.+?)\s*(?:\?|$)/i)
   if (m) return { kind: 'distance', name: clean(m[1]), near: clean(m[2]) }
   m = q.match(/\bwhat(?:'s|\s+is|\s+are)?\s+(?:around|near|close to|nearby)\s+(.+?)\s*(?:\?|$)/i)
-  if (m) return { kind: 'around', name: clean(m[1]), near: null }
+  if (m) {
+    // "what's around Old Town near Edinburgh" — the place, then where to look for it (seen live: not split before)
+    const parts = m[1].match(/^(.+?)\s+(?:in|near|by)\s+(.+)$/i)
+    return parts
+      ? { kind: 'around', name: clean(parts[1]), near: clean(parts[2]) }
+      : { kind: 'around', name: clean(m[1]), near: null }
+  }
   m = q.match(/\bwhere(?:'s|\s+is|\s+are)\s+(.+?)(?:\s+(?:in|near|by)\s+(.+?))?\s*(?:\?|$)/i)
   if (m) {
     const name = clean(m[1])
@@ -113,6 +119,51 @@ const KIND_WORDS: Record<string, string> = {
   castle: 'castle',
   station: 'station',
 }
+/**
+ * Kinds worth naming as "nearby": places people navigate by. Seen live: unfiltered, the list around Bell Rock was car
+ * parks, hotels and a hardware shop. Pure.
+ */
+export const LANDMARK_KINDS = new Set([
+  'locality',
+  'neighbourhood',
+  'macrohood',
+  'hamlet',
+  'village',
+  'suburb',
+  'peak',
+  'volcano',
+  'park',
+  'nature_reserve',
+  'national_park',
+  'attraction',
+  'castle',
+  'monument',
+  'memorial',
+  'museum',
+  'viewpoint',
+  'beach',
+  'station',
+  'aerodrome',
+  'airport',
+  'hospital',
+  'university',
+  'stadium',
+  'lighthouse',
+  'ruins',
+  'archaeological_site',
+  'place_of_worship',
+  'cathedral',
+  'church',
+  'water',
+  'lake',
+  'bay',
+  'cape',
+  'island',
+  'waterfall',
+  'garden',
+  'zoo',
+  'theatre',
+])
 const kindWord = (k: string) => KIND_WORDS[k] || k.replace(/_/g, ' ')
 
 /** What the assistant is given about a found place, in plain sentences it can quote. Pure. */
@@ -133,7 +184,7 @@ export function describePlace(
     )
   }
   const near = nearby
-    .filter((p) => normName(p.name) !== normName(found.name))
+    .filter((p) => normName(p.name) !== normName(found.name) && LANDMARK_KINDS.has(p.kind))
     .map((p) => ({ p, b: bearing(found, p) }))
     .filter((x) => x.b.km > 0 && x.b.km <= 5)
     .sort((a, b) => a.b.km - b.b.km)
