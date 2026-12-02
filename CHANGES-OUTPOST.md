@@ -123,12 +123,16 @@ here, and each changed place in the code carries a comment starting with `Outpos
     "Use compact storage and proceed".
   - AI settings show the knowledge base's storage under the Knowledge Base Retrieval switch, with the memory
     figures, the rebuild status and the switch.
+  - The chat's 8-second limit on document search now starts after the embedding model is loaded. On an Ollama
+    that keeps one model at a time, embedding the question first unloads the chat model, which took about 7 s
+    live. That swap was being counted as a slow knowledge base, so every first search was skipped for 10 minutes.
 - **Files:** `admin/app/utils/kb_memory.ts` (new), `admin/app/services/rag_service.ts`,
+  `admin/app/services/rag_pipeline_service.ts`,
   `admin/app/controllers/rag_controller.ts`, `admin/app/validators/rag.ts`, `admin/start/routes.ts`,
   `admin/types/rag.ts`, `admin/inertia/lib/api.ts`, `admin/inertia/lib/kb_guardrail.ts`,
   `admin/inertia/components/KbGuardrailModal.tsx`, `admin/inertia/components/TierSelectionModal.tsx`,
   `admin/inertia/components/KbStorageCard.tsx` (new), `admin/inertia/pages/settings/models.tsx`.
-- **Tests:** `admin/tests/unit/kb_memory.spec.ts`.
+- **Tests:** `admin/tests/unit/kb_memory.spec.ts`, `admin/tests/unit/library_fallback.spec.ts` (warm-up).
 
 ## 8. Grounded quotes: a source is shown as quoted only when the answer repeats it (1.2.0)
 - **Why:** every passage the model was shown appeared under the answer as a "Source", whether or not the answer

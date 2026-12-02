@@ -1400,6 +1400,31 @@ export class RagService {
     logger.info(`[RAG] Knowledge base storage switched to ${mode}; Qdrant is rebuilding segments`)
   }
 
+  /**
+   * Fraymus Ultimate: load the embedding model before a timed search. On an Ollama that keeps one model loaded (a
+   * shared GPU), embedding the question first unloads the chat model: about 7 s, measured live. That swap is not a
+   * slow knowledge base, and counting it inside the search's time limit made every first search "too slow".
+   * Never throws; the search itself reports a missing model.
+   */
+  public async warmEmbeddingModel(): Promise<void> {
+    try {
+      if (!this.embeddingModelVerified) {
+        const allModels = await this.ollamaService.getModels(true)
+        const embeddingModel =
+          allModels.find((model) => model.name === EMBEDDING_MODEL_NAME) ??
+          allModels.find((model) => model.name.toLowerCase().includes('nomic-embed-text'))
+        if (!embeddingModel) return
+        this.resolvedEmbeddingModel = embeddingModel.name
+        this.embeddingModelVerified = true
+      }
+      await this.ollamaService.embed(this.resolvedEmbeddingModel ?? EMBEDDING_MODEL_NAME, [
+        RagService.SEARCH_QUERY_PREFIX + 'ok',
+      ])
+    } catch (error) {
+      logger.debug(`[RAG] embedder warm-up failed: ${error instanceof Error ? error.message : error}`)
+    }
+  }
+
   public async getStoredFiles(): Promise<StoredFileInfo[]> {
     try {
       await this._ensureCollection(

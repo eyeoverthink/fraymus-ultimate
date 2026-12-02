@@ -13,10 +13,12 @@ function makeService(
     searchResults?: RetrievedChunk[]
     searchDelayMs?: number
     libraryPage?: RetrievedChunk | null
+    /** Fraymus Ultimate: when set, the service loads the embedder first, taking this long */
+    warmDelayMs?: number
   } = {}
 ) {
-  const calls = { search: 0, library: 0 }
-  const ragService = {
+  const calls = { search: 0, library: 0, warm: 0 }
+  const ragService: Record<string, any> = {
     async hasDocuments() {
       return true
     },
@@ -26,6 +28,11 @@ function makeService(
       return opts.searchResults ?? []
     },
   }
+  if (opts.warmDelayMs !== undefined)
+    ragService.warmEmbeddingModel = async () => {
+      calls.warm++
+      await new Promise((r) => setTimeout(r, opts.warmDelayMs))
+    }
   // Same stand-ins as rag_retrieval_toggle.spec.ts: a fixed window and ratio keep these tests about the fallback.
   const ollamaService = {
     async chat() {
@@ -150,6 +157,20 @@ test.group('Outpost | library fallback', () => {
     })
     assert.isUndefined(second.searchTimedOut, 'skipped, not timed out again')
     assert.equal(calls.search, 1, 'the second chat does not start a search at all')
+    ;(RagPipelineService as any).searchSlowUntil = 0
+  })
+
+  test('Fraymus Ultimate: loading the embedder does not count against the search limit', async ({ assert }) => {
+    // live: a one-model Ollama spent ~7 s swapping qwen3:14b for the embedder, and every first search was "too slow"
+    ;(RagPipelineService as any).searchSlowUntil = 0
+    const { service, calls } = makeService({ warmDelayMs: 300, searchDelayMs: 10, libraryPage: null })
+    const trace = await service.buildPrompt(ask, 'llama3.1:8b', {
+      searchTimeoutMs: 100,
+      skipQueryRewrite: true,
+    })
+    assert.equal(calls.warm, 1)
+    assert.equal(calls.search, 1)
+    assert.isUndefined(trace.searchTimedOut, 'the swap took 300 ms, the search 10 ms: not slow')
     ;(RagPipelineService as any).searchSlowUntil = 0
   })
 })

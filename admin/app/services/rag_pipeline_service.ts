@@ -169,6 +169,19 @@ export class RagPipelineService {
         } else if (opts.searchTimeoutMs) {
           // Outpost: a knowledge base too large for this machine's memory can take a minute per search; the chat
           // should not wait for it. A late search finishes in the background and its result is dropped.
+          // Fraymus Ultimate: load the embedder first (at most 30 s), so the limit times the search and not a
+          // model swap on a one-model Ollama. Optional on the service so test doubles need not provide it.
+          const warm = (this.ragService as { warmEmbeddingModel?: () => Promise<void> }).warmEmbeddingModel
+          if (warm) {
+            let warmTimer: NodeJS.Timeout | undefined
+            await Promise.race([
+              warm.call(this.ragService),
+              new Promise<void>((resolve) => {
+                warmTimer = setTimeout(resolve, 30_000)
+              }),
+            ])
+            clearTimeout(warmTimer)
+          }
           let timer: NodeJS.Timeout | undefined
           const late = new Promise<'late'>((resolve) => {
             timer = setTimeout(() => resolve('late'), opts.searchTimeoutMs)
