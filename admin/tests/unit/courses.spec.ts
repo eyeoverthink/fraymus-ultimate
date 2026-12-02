@@ -22,11 +22,12 @@ test('commands are argument lists, and only accept real ids', () => {
     'kolibri',
     'manage',
     'importcontent',
-    'network',
-    KHAN,
     '--node_ids',
     LESSON,
+    'network',
+    KHAN,
   ])
+
   assert.throws(() => importOutlineCmd('abc; rm -rf /'), /32 hex/)
   assert.throws(() => importLessonCmd(KHAN, `${LESSON} --all`), /32 hex/)
   assert.equal(isNodeId(KHAN.toUpperCase()), false, 'Kolibri ids are lower case')

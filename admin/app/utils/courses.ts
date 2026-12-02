@@ -20,7 +20,9 @@ export function importOutlineCmd(channelId: string): string[] {
 export function importLessonCmd(channelId: string, nodeId: string): string[] {
   if (!isNodeId(channelId) || !isNodeId(nodeId))
     throw new Error('channel and lesson ids are 32 hex characters')
-  return ['kolibri', 'manage', 'importcontent', 'network', channelId, '--node_ids', nodeId]
+  // the option goes before the subcommand (Kolibri 0.19: "importcontent --node_ids <ids> network <channel>";
+  // after it, argparse refuses it — seen live)
+  return ['kolibri', 'manage', 'importcontent', '--node_ids', nodeId, 'network', channelId]
 }
 
 export type CatalogChannel = {
