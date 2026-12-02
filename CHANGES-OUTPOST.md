@@ -8,7 +8,8 @@ here, and each changed place in the code carries a comment starting with `Outpos
   share (upstream issue #1699). The controller also answered "Model deleted" whether or not the delete worked.
 - **Change:** with a remote server configured, deleting a model is refused unless the new setting
   `ai.allowRemoteModelDelete` is on (a switch in AI settings, shown only with a remote server). The delete route
-  now returns what really happened, and the page shows the reason when a model is not deleted.
+  now returns what really happened, and the page shows the reason when a model is not deleted. The message names
+  the remote server by host only: a URL can carry a token in its path.
 - **Files:** `admin/app/services/ollama_service.ts`, `admin/app/controllers/ollama_controller.ts`,
   `admin/inertia/pages/settings/models.tsx`, `admin/types/kv_store.ts`, `admin/constants/kv_store.ts`,
   `admin/app/controllers/settings_controller.ts`.
@@ -29,3 +30,6 @@ here, and each changed place in the code carries a comment starting with `Outpos
   `admin/types/kv_store.ts`, `admin/constants/kv_store.ts`, `admin/inertia/pages/settings/models.tsx`,
   `admin/app/controllers/settings_controller.ts`.
 - **Tests:** `admin/tests/unit/library_text.spec.ts`, `admin/tests/unit/library_fallback.spec.ts`.
+- **Found in the live test:** NOMAD's `getServiceURL()` returns the port the browser uses (8090), but from inside the
+  Docker network the library listens on its own exposed port (8080). The library service reads that port from the
+  service's container config in production (`OUTPOST_KIWIX_URL` overrides it).
