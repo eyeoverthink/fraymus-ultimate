@@ -1,6 +1,7 @@
 import { ChatService } from '#services/chat_service'
 import { DockerService } from '#services/docker_service'
-import { OllamaService, type NomadChatUsage } from '#services/ollama_service'
+import { GpuBusyError, OllamaService, type NomadChatUsage } from '#services/ollama_service'
+import { waitingMessage } from '#services/gpu_lock'
 import { TokenCalibrationService } from '#services/token_calibration_service'
 import { RagPipelineService } from '#services/rag_pipeline_service'
 import { RagService } from '#services/rag_service'
@@ -152,6 +153,22 @@ export default class OllamaController {
 
     let unknownVisionUpstreamRejected = false
     try {
+      // Fraymus Ultimate: if another program holds the shared graphics card (ai.gpuLockPath), wait for it before
+      // anything loads a model, and tell a streaming chat why it is slow. Times out with GpuBusyError.
+      const gpuWaitAbort = new AbortController()
+      response.response.once('close', () => gpuWaitAbort.abort())
+      await this.ollamaService.awaitGpu({
+        signal: gpuWaitAbort.signal,
+        onWait: (state, waitedS) => {
+          if (reqData.stream) {
+            const note = { holder: state.holder, waitedS, message: waitingMessage(state, waitedS) }
+            response.response.write(`data: ${JSON.stringify({ gpuWait: note })}
+
+`)
+          }
+        },
+      })
+
       // Everything from system-prompt assembly through query rewriting,
       // retrieval, context trimming and the num_ctx decision lives in
       // RagPipelineService so the eval harness exercises this exact code path.
@@ -337,6 +354,17 @@ export default class OllamaController {
 
       return { ...result, sources: checkedSources }
     } catch (error) {
+      if (error instanceof GpuBusyError) {
+        if (response.response.destroyed || response.response.writableEnded) return
+        if (reqData.stream) {
+          response.response.write(`data: ${JSON.stringify({ error: true, message: error.message })}
+
+`)
+          response.response.end()
+          return
+        }
+        return response.status(503).send({ message: error.message })
+      }
       if (reqData.stream) {
         const streamError =
           unknownVisionUpstreamRejected

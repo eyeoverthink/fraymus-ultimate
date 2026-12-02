@@ -30,7 +30,7 @@ export default function ModelsPage(props: {
   models: {
     availableModels: NomadOllamaModel[]
     installedModels: NomadInstalledModel[]
-    settings: { chatSuggestionsEnabled: boolean; aiAssistantCustomName: string; remoteOllamaUrl: string; ollamaFlashAttention: boolean; autoThinking: boolean; tasksModel: string; ragEnabled: boolean; libraryGroundAnswers: boolean; libraryPlaceAnswers: boolean; allowRemoteModelDelete: boolean; contextWindow: string; minRelevance: number; relevanceCheck: boolean; responseStyle: string }
+    settings: { chatSuggestionsEnabled: boolean; aiAssistantCustomName: string; remoteOllamaUrl: string; ollamaFlashAttention: boolean; autoThinking: boolean; tasksModel: string; ragEnabled: boolean; libraryGroundAnswers: boolean; libraryPlaceAnswers: boolean; allowRemoteModelDelete: boolean; unloadSharedModels: boolean; gpuLockPath: string; gpuLockMaxWait: number; contextWindow: string; minRelevance: number; relevanceCheck: boolean; responseStyle: string }
     /** Effective window per installed model, as resolved by ContextWindowService. */
     resolvedContextWindows?: Record<string, number>
   }
@@ -54,6 +54,9 @@ export default function ModelsPage(props: {
   // Outpost settings
   const [libraryGroundAnswers, setLibraryGroundAnswers] = useState(props.models.settings.libraryGroundAnswers)
   const [allowRemoteModelDelete, setAllowRemoteModelDelete] = useState(props.models.settings.allowRemoteModelDelete)
+  const [unloadSharedModels, setUnloadSharedModels] = useState(props.models.settings.unloadSharedModels)
+  const [gpuLockPath, setGpuLockPath] = useState(props.models.settings.gpuLockPath)
+  const [gpuLockMaxWait, setGpuLockMaxWait] = useState(String(props.models.settings.gpuLockMaxWait))
   const [libraryPlaceAnswers, setLibraryPlaceAnswers] = useState(props.models.settings.libraryPlaceAnswers)
   const [tasksModel, setTasksModel] = useState(props.models.settings.tasksModel)
   const [contextWindow, setContextWindow] = useState(props.models.settings.contextWindow)
@@ -413,6 +416,42 @@ export default function ModelsPage(props: {
                   }}
                   label="Allow deleting models on the remote server"
                   description="Your AI models live on a remote server that other apps may also use. Leave this off so deleting a model here cannot remove it for them."
+                />
+              )}
+              {remoteOllamaUrl && (
+                <Switch
+                  checked={unloadSharedModels}
+                  onChange={(newVal) => {
+                    setUnloadSharedModels(newVal)
+                    updateSettingMutation.mutate({ key: 'ai.unloadSharedModels', value: newVal })
+                  }}
+                  label="Unload other models on the remote server"
+                  description="When you switch chat models, NOMAD can unload every other model on the AI server to free memory. On a server other apps share, that unloads their models too. Leave this off unless NOMAD is the only user of that server."
+                />
+              )}
+              {/* Fraymus Ultimate: wait for a shared graphics card */}
+              <Input
+                name="gpuLockPath"
+                label="Shared graphics card lock file"
+                helpText="If another program (an image or video studio, a render worker) shares the graphics card and holds a lock file while it uses it, enter that file's path as this container sees it. Chats and indexing then wait for the card instead of loading a model in the middle of that work. Leave empty if nothing else uses the card."
+                placeholder="/gpu-lock/gpu.lock"
+                value={gpuLockPath}
+                onChange={(e) => setGpuLockPath(e.target.value)}
+                onBlur={() => updateSettingMutation.mutate({ key: 'ai.gpuLockPath', value: gpuLockPath.trim() })}
+              />
+              {gpuLockPath.trim() && (
+                <Input
+                  name="gpuLockMaxWait"
+                  label="Longest a chat waits for the card (seconds)"
+                  helpText="0 to 900. After this the chat says the card is busy instead of loading the model. Background indexing waits up to 900 seconds."
+                  type="number"
+                  value={gpuLockMaxWait}
+                  onChange={(e) => setGpuLockMaxWait(e.target.value)}
+                  onBlur={() => {
+                    const n = Math.min(900, Math.max(0, Math.round(Number(gpuLockMaxWait) || 0)))
+                    setGpuLockMaxWait(String(n))
+                    updateSettingMutation.mutate({ key: 'ai.gpuLockMaxWait', value: String(n) })
+                  }}
                 />
               )}
               <Input

@@ -38,6 +38,9 @@ function makeService(
     async chat() {
       return { message: { content: 'rewritten query' } }
     },
+    async awaitGpu() {
+      return { waitedS: 0, state: null }
+    },
     async getModelInfo() {
       return { hasThinking: false, parameterSize: '8.0B' }
     },

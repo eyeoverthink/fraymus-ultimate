@@ -390,7 +390,8 @@ class API {
     onChunk: (content: string, thinking: string, done: boolean) => void,
     signal?: AbortSignal,
     onSources?: (sources: ChatSource[]) => void,
-    onDoneReason?: (reason: string) => void
+    onDoneReason?: (reason: string) => void,
+    onStatus?: (note: string) => void
   ): Promise<void> {
     // Axios doesn't support ReadableStream in browser, so need to use fetch
     const serialized = serializeChatRequest({ ...chatRequest, stream: true })
@@ -433,6 +434,12 @@ class API {
           // `message` key -- route it separately rather than through onChunk.
           if (data.sources) {
             onSources?.(data.sources)
+            continue
+          }
+
+          // Fraymus Ultimate: the shared graphics card is busy and the server is waiting for it
+          if (data.gpuWait) {
+            if (typeof data.gpuWait.message === 'string') onStatus?.(data.gpuWait.message)
             continue
           }
 

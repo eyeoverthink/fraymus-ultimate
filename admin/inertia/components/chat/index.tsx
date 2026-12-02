@@ -39,6 +39,8 @@ export default function Chat({
   const [pendingModelSwitch, setPendingModelSwitch] = useState<string | null>(null)
   const pageLoadNormalizedRef = useRef(false)
   const [isStreamingResponse, setIsStreamingResponse] = useState(false)
+  // Fraymus Ultimate: why the answer has not started (waiting for a shared graphics card)
+  const [waitNote, setWaitNote] = useState<string | null>(null)
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false)
   const streamAbortRef = useRef<AbortController | null>(null)
 
@@ -442,6 +444,7 @@ export default function Chat({
         streamAbortRef.current = abortController
 
         setIsStreamingResponse(true)
+        setWaitNote(null)
 
         const assistantMsgId = `msg-${Date.now()}-assistant`
         let isFirstChunk = true
@@ -468,6 +471,7 @@ export default function Chat({
               if (isFirstChunk) {
                 isFirstChunk = false
                 setIsStreamingResponse(false)
+                setWaitNote(null)
                 setMessages((prev) => [
                   ...prev,
                   {
@@ -520,7 +524,8 @@ export default function Chat({
               setMessages((prev) =>
                 prev.map((m) => (m.id === assistantMsgId ? { ...m, truncated: true } : m))
               )
-            }
+            },
+            (note) => setWaitNote(note)
           )
         } catch (error: any) {
           if (error?.name !== 'AbortError') {
@@ -738,6 +743,7 @@ export default function Chat({
             onSendMessage={handleSendMessage}
             visionCapability={selectedModelVisionCapability}
             isLoading={isStreamingResponse || chatMutation.isPending}
+            loadingText={isStreamingResponse ? waitNote : null}
             chatSuggestions={chatSuggestions}
             chatSuggestionsEnabled={suggestionsEnabled}
             chatSuggestionsLoading={chatSuggestionsLoading}

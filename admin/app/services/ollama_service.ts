@@ -20,6 +20,13 @@ import { BROADCAST_CHANNELS } from '../../constants/broadcast.js'
 import env from '#start/env'
 import { NOMAD_API_DEFAULT_BASE_URL } from '../../constants/misc.js'
 import KVStore from '#models/kv_store'
+import {
+  busyMessage,
+  maxWaitSeconds,
+  MAX_WAIT_LIMIT_S,
+  waitForGpu,
+  type GpuLockState,
+} from './gpu_lock.js'
 import type { ModelCapabilities } from '../utils/model_capabilities.js'
 import {
   installedModelsFromOpenAIResponse,
@@ -210,6 +217,18 @@ function remoteHost(url: string): string {
 }
 
 @inject()
+/** Fraymus Ultimate: the shared graphics card stayed busy for longer than the configured wait. */
+export class GpuBusyError extends Error {
+  constructor(
+    message: string,
+    public readonly state: GpuLockState,
+    public readonly waitedS: number
+  ) {
+    super(message)
+    this.name = 'GpuBusyError'
+  }
+}
+
 export class OllamaService {
   private openai: OpenAI | null = null
   private ollama: Ollama | null = null
@@ -663,6 +682,7 @@ export class OllamaService {
 
   public async chat(chatRequest: ChatInput): Promise<NomadChatResponse> {
     await this._ensureDependencies()
+    await this.awaitGpu({ signal: chatRequest.signal })
     if (await this._isNativeBackend()) {
       return this._chatNative(chatRequest)
     }
@@ -753,6 +773,7 @@ export class OllamaService {
 
   public async chatStream(chatRequest: ChatInput): Promise<AsyncIterable<NomadChatStreamChunk>> {
     await this._ensureDependencies()
+    await this.awaitGpu({ signal: chatRequest.signal })
     if (await this._isNativeBackend()) {
       return this._chatStreamNative(chatRequest)
     }
@@ -978,6 +999,43 @@ export class OllamaService {
     return (await this.getModelInfo(modelName)).hasThinking
   }
 
+  /**
+   * Fraymus Ultimate: when `ai.gpuLockPath` names a lock file and another program holds it, wait before
+   * loading a model, up to `ai.gpuLockMaxWait` seconds (default 120). Throws GpuBusyError if the card is
+   * still busy then. No path set: returns at once, so stock behaviour is unchanged.
+   */
+  public async awaitGpu(
+    opts: {
+      maxWaitS?: number
+      signal?: AbortSignal
+      onWait?: (state: GpuLockState, waitedS: number) => void
+    } = {}
+  ): Promise<{ waitedS: number; state: GpuLockState | null }> {
+    const lockSetting = (await KVStore.getValue('ai.gpuLockPath')) as string | null
+    const lockPath = lockSetting?.trim()
+    if (!lockPath) return { waitedS: 0, state: null }
+    const maxWaitS = opts.maxWaitS ?? maxWaitSeconds(await KVStore.getValue('ai.gpuLockMaxWait'))
+    const result = await waitForGpu(lockPath, {
+      maxWaitMs: maxWaitS * 1000,
+      signal: opts.signal,
+      onWait: opts.onWait,
+    })
+    const waitedS = Math.round(result.waitedMs / 1000)
+    if (result.state.error) {
+      logger.warn(
+        `[OllamaService] GPU lock ${lockPath} could not be read, not waiting: ${result.state.error}`
+      )
+    }
+    if (result.timedOut) {
+      throw new GpuBusyError(busyMessage(result.state, waitedS), result.state, waitedS)
+    }
+    if (waitedS > 0) {
+      const holder = result.state.holder ?? 'released'
+      logger.info(`[OllamaService] Waited ${waitedS} s for the GPU lock (${holder})`)
+    }
+    return { waitedS, state: result.state }
+  }
+
   public async deleteModel(modelName: string): Promise<{ success: boolean; message: string }> {
     await this._ensureDependencies()
     if (!this.baseUrl) {
@@ -1062,6 +1120,9 @@ export class OllamaService {
    */
   public async embed(model: string, input: string[]): Promise<{ embeddings: number[][] }> {
     await this._ensureDependencies()
+    // Indexing runs in the background, so it may wait as long as a lock can live; a chat's query
+    // embedding has already waited in the controller and finds the card free here.
+    await this.awaitGpu({ maxWaitS: MAX_WAIT_LIMIT_S })
     if (!this.baseUrl || !this.openai) {
       throw new Error('AI service is not initialized.')
     }
@@ -1225,6 +1286,17 @@ export class OllamaService {
   public async unloadAllChatModelsExcept(targetModel: string | null): Promise<string[]> {
     await this._ensureDependencies()
     if (!this.baseUrl) return []
+
+    // Fraymus Ultimate: a remote Ollama is often shared. Unloading "every other chat model" there unloads other
+    // programs' models (seen live: another app's qwen3:14b, every time the chat page opened). Off unless
+    // `ai.unloadSharedModels` is set; a model NOMAD stops using still unloads after its own keep-alive.
+    const remoteSetting = (await KVStore.getValue('ai.remoteOllamaUrl')) as string | null
+    if (remoteSetting?.trim() && !(await KVStore.getValue('ai.unloadSharedModels'))) {
+      logger.debug(
+        '[OllamaService] Remote AI server: not unloading models other programs may be using'
+      )
+      return []
+    }
 
     let loadedModels: string[] = []
     try {

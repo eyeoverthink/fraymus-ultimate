@@ -12,6 +12,7 @@ import { parseMinRelevance } from '../utils/misc.js'
 import { isRelevanceCheckEnabled } from '../utils/relevance_judge.js'
 import { parseResponseStyle } from '../utils/sampler.js'
 import { RAG_MIN_FINAL_SCORE } from '../../constants/ollama.js'
+import { maxWaitSeconds } from '#services/gpu_lock'
 
 @inject()
 export default class SettingsController {
@@ -83,6 +84,9 @@ export default class SettingsController {
     const libraryGroundAnswers = await KVStore.getValue('library.groundAnswers')
     const libraryPlaceAnswers = await KVStore.getValue('library.placeAnswers')
     const allowRemoteModelDelete = await KVStore.getValue('ai.allowRemoteModelDelete')
+    const unloadSharedModels = await KVStore.getValue('ai.unloadSharedModels')
+    const gpuLockPath = await KVStore.getValue('ai.gpuLockPath')
+    const gpuLockMaxWait = await KVStore.getValue('ai.gpuLockMaxWait')
     const contextWindow = await KVStore.getValue('ai.contextWindow')
     const minRelevance = await KVStore.getValue('rag.minRelevance')
     const relevanceCheck = await KVStore.getValue('rag.relevanceCheck')
@@ -115,6 +119,9 @@ export default class SettingsController {
           libraryGroundAnswers: libraryGroundAnswers ?? true,
           libraryPlaceAnswers: libraryPlaceAnswers ?? true,
           allowRemoteModelDelete: allowRemoteModelDelete ?? false,
+          unloadSharedModels: unloadSharedModels ?? false,
+          gpuLockPath: gpuLockPath ?? '',
+          gpuLockMaxWait: maxWaitSeconds(gpuLockMaxWait),
           contextWindow: contextWindow ?? 'auto',
           // Sent as the resolved number so the select can match an option
           // without duplicating the "unset means the default" rule in the UI.

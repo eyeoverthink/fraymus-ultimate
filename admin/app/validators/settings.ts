@@ -38,6 +38,26 @@ export function validateSettingValue(key: KVStoreKey, value: unknown): string | 
             }
             return null
         }
+        // Fraymus Ultimate: the lock file's second line is shown in the chat, so only a `.lock` file may be named
+        // (a path to .env or another file would put its second line on screen).
+        case 'ai.gpuLockPath': {
+            if (value === '' || value === undefined || value === null) return null
+            if (typeof value !== 'string') return 'The lock file path must be text.'
+            const p = value.trim()
+            if (p === '') return null
+            if (!p.startsWith('/') || p.length > 300 || p.includes('\u0000') || p.split('/').includes('..')) {
+                return 'The lock file path must be an absolute path inside the container, such as /gpu-lock/gpu.lock.'
+            }
+            if (!/\.lock$/i.test(p)) return 'The lock file must be a file ending in .lock.'
+            return null
+        }
+        case 'ai.gpuLockMaxWait': {
+            const num = Number(value)
+            if (!Number.isInteger(num) || num < 0 || num > 900) {
+                return 'The wait must be a whole number of seconds between 0 and 900.'
+            }
+            return null
+        }
         case 'system.internetStatusTestUrl': {
             // Empty clears the setting (reverts to env var / built-in defaults).
             if (value === '' || value === undefined || value === null) {

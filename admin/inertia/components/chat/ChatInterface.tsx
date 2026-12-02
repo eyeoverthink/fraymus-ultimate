@@ -15,6 +15,8 @@ interface ChatInterfaceProps {
   onSendMessage: (message: string, images: ChatImageAttachment[]) => void
   visionCapability: ModelVisionCapability
   isLoading?: boolean
+  /** Fraymus Ultimate: shown in place of "Thinking" while the server waits (e.g. for a shared graphics card) */
+  loadingText?: string | null
   chatSuggestions?: string[]
   chatSuggestionsEnabled?: boolean
   chatSuggestionsLoading?: boolean
@@ -34,6 +36,7 @@ export default function ChatInterface({
   onSendMessage,
   visionCapability,
   isLoading = false,
+  loadingText = null,
   chatSuggestions = [],
   chatSuggestionsEnabled = false,
   chatSuggestionsLoading = false,
@@ -227,7 +230,7 @@ export default function ChatInterface({
               <div className="flex gap-4 justify-start">
                 <ChatAssistantAvatar />
                 <div className="max-w-[85%] sm:max-w-[70%] rounded-lg px-4 py-3 bg-surface-secondary text-text-primary">
-                  <BouncingDots text="Thinking" />
+                  <BouncingDots text={loadingText || 'Thinking'} />
                 </div>
               </div>
             )}

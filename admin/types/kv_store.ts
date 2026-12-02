@@ -65,6 +65,13 @@ export const KV_STORE_SCHEMA = {
   'ai.remoteOllamaUrl':         'string',
   // Outpost: a remote Ollama is often shared with other apps; deleting a model there needs this explicit opt-in
   'ai.allowRemoteModelDelete':  'boolean',
+  // Fraymus Ultimate: on a remote (shared) Ollama the chat page no longer unloads other programs' models unless this is on
+  'ai.unloadSharedModels':      'boolean',
+  // Fraymus Ultimate: a lock file another program holds while it uses the shared graphics card (path inside the
+  // admin container); chats and indexing wait for it before loading a model. Empty = no waiting.
+  'ai.gpuLockPath':             'string',
+  // Seconds a chat waits for that lock before giving up (0..900, default 120)
+  'ai.gpuLockMaxWait':          'string',
   'ai.ollamaFlashAttention':    'boolean',
   'ai.autoThinking':            'boolean',
   // Model used for ancillary AI work (chat titles, chat suggestions) instead of

@@ -71,6 +71,7 @@ test('unknown backend image rejection returns actionable compatibility details o
     getModelCapabilities: async () => ({ thinking: false, vision: 'unknown' as const }),
     // the controller reads /api/show once per chat; a backend without it gives this zero-information answer
     getModelInfo: async () => ({ hasThinking: false }),
+    awaitGpu: async () => ({ waitedS: 0, state: null }),
     chatStream: async () => {
       throw new Error('The upstream backend rejected image_url content.')
     },
@@ -162,6 +163,7 @@ test('unknown backend image rejection returns actionable compatibility details w
     getModelCapabilities: async () => ({ thinking: false, vision: 'unknown' as const }),
     // the controller reads /api/show once per chat; a backend without it gives this zero-information answer
     getModelInfo: async () => ({ hasThinking: false }),
+    awaitGpu: async () => ({ waitedS: 0, state: null }),
     chat: async () => {
       throw new Error('The upstream backend rejected image_url content.')
     },
@@ -247,6 +249,7 @@ test('unknown backend image requests do not mislabel preprocessing failures as i
     getModelCapabilities: async () => ({ thinking: false, vision: 'unknown' as const }),
     // the controller reads /api/show once per chat; a backend without it gives this zero-information answer
     getModelInfo: async () => ({ hasThinking: false }),
+    awaitGpu: async () => ({ waitedS: 0, state: null }),
     chatStream: async () => {
       inferenceCalled = true
       throw new Error('Inference should not be reached')
@@ -312,6 +315,7 @@ test('text-only JSON chat preserves long histories through the controller bounda
     getModelCapabilities: async () => ({ thinking: false, vision: 'unsupported' as const }),
     // the controller reads /api/show once per chat; a backend without it gives this zero-information answer
     getModelInfo: async () => ({ hasThinking: false }),
+    awaitGpu: async () => ({ waitedS: 0, state: null }),
     chat: async (chatRequest: { messages: unknown[] }) => {
       upstreamMessages = chatRequest.messages
       return {
