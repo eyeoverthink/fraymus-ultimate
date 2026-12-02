@@ -54,6 +54,8 @@ import {
   embedFileSchema,
   fileSourceSchema,
   estimateBatchSchema,
+  storageModeSchema,
+  storageStatusSchema,
 } from '#validators/rag'
 import {
   installServiceValidator,
@@ -512,6 +514,17 @@ router
       summary: 'Estimate a RAG embedding batch',
       tags: ['rag'],
       request: estimateBatchSchema,
+    })
+    // Fraymus Ultimate: knowledge base memory check and compact storage
+    documented(router.get('/storage', [RagController, 'storageStatus']), {
+      summary: 'Knowledge base memory needs and storage mode',
+      tags: ['rag'],
+      query: storageStatusSchema,
+    })
+    documented(router.post('/storage', [RagController, 'setStorageMode']), {
+      summary: 'Switch the knowledge base to compact or full-precision storage',
+      tags: ['rag'],
+      request: storageModeSchema,
     })
     documented(router.get('/policy-prompt-state', [RagController, 'policyPromptState']), {
       summary: 'Get RAG policy prompt state',

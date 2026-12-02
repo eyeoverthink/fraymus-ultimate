@@ -104,3 +104,28 @@ here, and each changed place in the code carries a comment starting with `Outpos
   `admin/inertia/pages/settings/models.tsx`, `admin/types/rag.ts`, `admin/types/kv_store.ts`,
   `admin/constants/kv_store.ts`.
 - **Tests:** `admin/tests/unit/places.spec.ts`.
+
+## 7. The knowledge base fits the machine's memory: compact storage and a memory check (1.2.0)
+- **Why:** each stored chunk's vector is 768 full-precision numbers that Qdrant tries to hold in memory. On one
+  install, 18.3 million chunks needed about 59 GB on a 30 GB machine. Every search re-read vectors from disk and
+  hit Qdrant's 60-second limit, and every chat waited for it. Nothing warned before indexing; the existing
+  guardrail only looked at disk space.
+- **Change:**
+  - New knowledge bases use **compact storage**: a one-byte (int8) copy of each number stays in memory for
+    the search, and the full vectors stay on disk to re-score the best hits (2× oversampling). That is about a
+    quarter of the memory, with near-identical results.
+  - `GET /api/rag/storage` reports how many entries are stored, how much memory they need in each mode, and
+    how much this machine can give the store (60 % of its memory, or of a container limit). `?addChunks=`
+    answers the same question for a batch about to be indexed.
+  - `POST /api/rag/storage {mode}` converts an existing knowledge base to compact storage or back. Qdrant
+    rebuilds in the background, and nothing is deleted.
+  - The indexing guardrail (curated tier changes) also checks memory. When a batch would not fit, it offers
+    "Use compact storage and proceed".
+  - AI settings show the knowledge base's storage under the Knowledge Base Retrieval switch, with the memory
+    figures, the rebuild status and the switch.
+- **Files:** `admin/app/utils/kb_memory.ts` (new), `admin/app/services/rag_service.ts`,
+  `admin/app/controllers/rag_controller.ts`, `admin/app/validators/rag.ts`, `admin/start/routes.ts`,
+  `admin/types/rag.ts`, `admin/inertia/lib/api.ts`, `admin/inertia/lib/kb_guardrail.ts`,
+  `admin/inertia/components/KbGuardrailModal.tsx`, `admin/inertia/components/TierSelectionModal.tsx`,
+  `admin/inertia/components/KbStorageCard.tsx` (new), `admin/inertia/pages/settings/models.tsx`.
+- **Tests:** `admin/tests/unit/kb_memory.spec.ts`.
