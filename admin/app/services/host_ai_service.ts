@@ -14,9 +14,12 @@ import logger from '@adonisjs/core/services/logger'
 import { DockerService } from '#services/docker_service'
 import { SERVICE_NAMES } from '../../constants/service_names.js'
 import { EMBEDDING_MODEL_NAME } from '../../constants/ollama.js'
+import KVStore from '#models/kv_store'
 import {
+  PROBE_TEXT,
   blobPath,
   compareEmbedder,
+  cosine,
   createBody,
   describeEmbedder,
   hostCandidates,
@@ -65,12 +68,69 @@ export class HostAiService {
     return weightsDigestFromModelfile(((await res.json()) as { modelfile?: string }).modelfile)
   }
 
+  /** One embedding of `text` from a server, or null. */
+  async embed(
+    url: string,
+    text = PROBE_TEXT,
+    name = EMBEDDING_MODEL_NAME
+  ): Promise<number[] | null> {
+    try {
+      const res = await fetch(`${url.replace(/\/+$/, '')}/api/embed`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model: name, input: text }),
+        signal: AbortSignal.timeout(60_000),
+      })
+      if (!res.ok) return null
+      const body = (await res.json()) as { embeddings?: number[][] }
+      return body.embeddings?.[0] ?? null
+    } catch {
+      return null
+    }
+  }
+
+  /** NOMAD's own AI container as reachable from here (its ports published on the host). */
+  async ownOllamaUrls(): Promise<string[]> {
+    try {
+      const containers = await new DockerService().docker.listContainers({ all: false })
+      const ollama = containers.find((c) => c.Names.includes(`/${SERVICE_NAMES.OLLAMA}`))
+      return (ollama?.Ports || [])
+        .filter((p) => p.PublicPort)
+        .map((p) => `http://host.docker.internal:${p.PublicPort}`)
+    } catch {
+      return []
+    }
+  }
+
+  /**
+   * The output the knowledge base's embedder gives for PROBE_TEXT: from NOMAD's own AI container when it runs
+   * (remembered in `rag.embedderFingerprint`), else the remembered one, else null.
+   */
+  async referenceVector(): Promise<number[] | null> {
+    for (const url of await this.ownOllamaUrls()) {
+      const v = await this.embed(url)
+      if (v) {
+        await KVStore.setValue('rag.embedderFingerprint', JSON.stringify(v)).catch(() => {})
+        return v
+      }
+    }
+    try {
+      const saved = await KVStore.getValue('rag.embedderFingerprint')
+      return saved ? (JSON.parse(String(saved)) as number[]) : null
+    } catch {
+      return null
+    }
+  }
+
+  /** Same weights, or the same output when the files differ (a rebuilt copy has a new hash). */
   async embedderStatus(url: string): Promise<EmbedderStatus> {
     const [local, remote] = await Promise.all([
       this.localEmbedderDigest(),
       this.remoteWeightsDigest(url),
     ])
-    return compareEmbedder(local, remote)
+    if (!local || !remote || local === remote) return compareEmbedder(local, remote)
+    const [ref, theirs] = await Promise.all([this.referenceVector(), this.embed(url)])
+    return compareEmbedder(local, remote, ref && theirs ? cosine(ref, theirs) : null)
   }
 
   /** Version, model count and embedder status of one server; never throws. */

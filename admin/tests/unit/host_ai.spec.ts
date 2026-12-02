@@ -6,8 +6,10 @@ import * as assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { join } from 'node:path'
 import {
+  SAME_OUTPUT,
   blobPath,
   compareEmbedder,
+  cosine,
   createBody,
   describeEmbedder,
   hostCandidates,
@@ -53,19 +55,38 @@ test('the weights are read from the manifest and from a modelfile FROM line', ()
   assert.equal(weightsDigestFromModelfile('FROM nomic-embed-text:v1.5'), null, 'a name, not a blob')
 })
 
-test('comparing the search model: same, missing, different, nothing local', () => {
-  assert.equal(compareEmbedder(W, W).status, 'same')
+test('comparing the search model: by weights when equal, by output when the files differ', () => {
+  // seen live: an offline copy made with /api/create got a new weights hash and embedded identically
+  const COPY = 'sha256:18934e23473087357750b0a64d99c7283d7b9f25303a640ba2ddd5a68ae08c85'
+  assert.deepEqual(compareEmbedder(W, W), { status: 'same', by: 'weights', digest: W })
   assert.equal(compareEmbedder(W, null).status, 'missing')
-  assert.equal(compareEmbedder(W, 'sha256:' + 'a'.repeat(64)).status, 'different')
   assert.equal(compareEmbedder(null, W).status, 'no-local')
+  assert.equal(
+    compareEmbedder(W, COPY).status,
+    'unverified',
+    'files differ and no output to compare'
+  )
+  assert.deepEqual(compareEmbedder(W, COPY, 1), {
+    status: 'same',
+    by: 'output',
+    digest: COPY,
+    cosine: 1,
+  })
+  assert.equal(compareEmbedder(W, COPY, 0.98).status, 'different')
   assert.match(
     describeEmbedder(compareEmbedder(W, null), 'nomic-embed-text:v1.5'),
     /Copy it from this NOMAD/
   )
-  assert.match(
-    describeEmbedder(compareEmbedder(W, 'sha256:' + 'a'.repeat(64)), 'x'),
-    /wrong documents/
-  )
+  assert.match(describeEmbedder(compareEmbedder(W, COPY, 0.5), 'x'), /wrong documents/)
+  assert.match(describeEmbedder(compareEmbedder(W, COPY), 'x'), /could not compare/)
+})
+
+test('cosine of embeddings', () => {
+  assert.equal(cosine([1, 2, 3], [1, 2, 3]), 1)
+  assert.ok(Math.abs(cosine([1, 0], [0, 1])) < 1e-12)
+  assert.equal(cosine([1, 2], [1, 2, 3]), 0, 'different lengths are not comparable')
+  assert.equal(cosine([], []), 0)
+  assert.ok(SAME_OUTPUT > 0.999 && SAME_OUTPUT < 1)
 })
 
 test("NOMAD's own AI container published on the host is not offered as another server", () => {

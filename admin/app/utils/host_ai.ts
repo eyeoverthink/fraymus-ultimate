@@ -11,10 +11,34 @@
 import { join } from 'node:path'
 
 export type EmbedderStatus =
-  | { status: 'same'; digest: string }
+  | { status: 'same'; by: 'weights' | 'output'; digest: string; cosine?: number }
   | { status: 'missing'; localDigest: string | null }
-  | { status: 'different'; localDigest: string; remoteDigest: string }
+  | { status: 'different'; localDigest: string; remoteDigest: string; cosine: number }
+  | { status: 'unverified'; localDigest: string; remoteDigest: string }
   | { status: 'no-local'; remoteDigest: string | null }
+
+/**
+ * Identity is decided by output, not only by file: Ollama rewrites a model's weights file when it rebuilds it from
+ * uploaded blobs (seen live: an offline copy of nomic-embed-text:v1.5 got a new sha256 and embedded with cosine
+ * 1.000000 against the original). Equal hashes prove sameness; different hashes are settled by embedding PROBE_TEXT
+ * on both and comparing.
+ */
+export const PROBE_TEXT = 'Boil water for at least one minute to make it safe to drink.'
+export const SAME_OUTPUT = 0.9999
+
+/** Cosine similarity of two vectors; 0 when either is empty or their lengths differ. Pure. */
+export function cosine(a: number[], b: number[]): number {
+  if (!a?.length || a.length !== b?.length) return 0
+  let d = 0
+  let na = 0
+  let nb = 0
+  for (const [i, element] of a.entries()) {
+    d += element * b[i]
+    na += element * element
+    nb += b[i] * b[i]
+  }
+  return na && nb ? d / Math.sqrt(na * nb) : 0
+}
 
 /** "nomic-embed-text:v1.5" → its manifest under an Ollama models directory. Pure. */
 export function manifestPath(modelsDir: string, name: string): string {
@@ -51,13 +75,16 @@ export function weightsDigestFromModelfile(modelfile: string | undefined | null)
 /** Compare the local embedder's weights with the remote server's. Pure. */
 export function compareEmbedder(
   localDigest: string | null,
-  remoteDigest: string | null
+  remoteDigest: string | null,
+  outputCosine: number | null = null
 ): EmbedderStatus {
   if (!localDigest) return { status: 'no-local', remoteDigest }
   if (!remoteDigest) return { status: 'missing', localDigest }
-  return localDigest === remoteDigest
-    ? { status: 'same', digest: localDigest }
-    : { status: 'different', localDigest, remoteDigest }
+  if (localDigest === remoteDigest) return { status: 'same', by: 'weights', digest: localDigest }
+  if (outputCosine === null) return { status: 'unverified', localDigest, remoteDigest }
+  return outputCosine >= SAME_OUTPUT
+    ? { status: 'same', by: 'output', digest: remoteDigest, cosine: outputCosine }
+    : { status: 'different', localDigest, remoteDigest, cosine: outputCosine }
 }
 
 /** What to tell the user about an embedder status, in plain words. Pure. */
@@ -71,6 +98,8 @@ export function describeEmbedder(e: EmbedderStatus, name: string): string {
         : `It does not have the search model (${name}).`
     case 'different':
       return `It has a different build of the search model (${name}) than the one your knowledge base was built with. Searches would quietly return the wrong documents until the knowledge base is re-indexed.`
+    case 'unverified':
+      return `It has a search model named ${name}, but its file differs from the one your knowledge base was built with and NOMAD could not compare their output (its own AI is not running). If searches return the wrong documents, re-index the knowledge base.`
     case 'no-local':
       return e.remoteDigest
         ? `It has the search model (${name}).`

@@ -41,10 +41,16 @@ here, and each changed place in the code carries a comment starting with `Outpos
 - **Change:**
   - **Find AI already on this machine** (AI settings) probes `host.docker.internal:11434`. NOMAD's own AI container,
     when it is published on that port, is not offered as another server.
-  - **Saving a remote server compares the search model by its weights** (the sha256 on the model's FROM line), not
-    by its name. The same weights: switch. Missing: switch, then offer **Copy the search model**, which uploads
-    NOMAD's own copy (weights, parameters, licence) with `/api/blobs` and `/api/create`, with no internet needed.
-    A different build: refused until confirmed ("Switch anyway").
+  - **Saving a remote server checks the search model it would use:**
+    - **Same weights** (the sha256 on the model's FROM line): it is the same model.
+    - **Weights file differs:** the check embeds a fixed sentence on both servers and compares the output, because
+      Ollama rewrites the weights file when it rebuilds a model from uploaded blobs (seen live: an exact offline
+      copy got a new hash and embedded with cosine 1.000000). The reference comes from NOMAD's own AI container
+      and is remembered in `rag.embedderFingerprint` for when it is stopped.
+    - **Missing:** switch, then offer **Copy the search model**. This uploads NOMAD's own copy (weights,
+      parameters, licence) with `/api/blobs` and `/api/create`, with no internet needed.
+    - **Different output:** refused until confirmed ("Switch anyway").
+    - **Cannot compare:** allowed, with a warning.
   - Saving now shows the server's own reason when it fails. The API helper had turned every refusal into
     "An internal error occurred".
 - **Files:** `admin/app/utils/host_ai.ts` (new), `admin/app/services/host_ai_service.ts` (new),
