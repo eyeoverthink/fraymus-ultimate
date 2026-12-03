@@ -23,7 +23,11 @@ const STOP = new Set(
 
 /** Words of a text, lower case; numbers keep their decimal point and lose thousands separators ("4,000" → "4000"). */
 export function words(text: string): string[] {
-  return (String(text || '').toLowerCase().match(/\d+(?:[.,]\d+)*|[\p{L}]+(?:['’][\p{L}]+)?/gu) ?? []).map((w) =>
+  return (
+    String(text || '')
+      .toLowerCase()
+      .match(/\d+(?:[.,]\d+)*|[\p{L}]+(?:['’][\p{L}]+)?/gu) ?? []
+  ).map((w) =>
     /^\d/.test(w) ? w.replace(/,(?=\d{3}\b)/g, '').replace(/,/g, '.') : w.replace(/’/g, "'")
   )
 }
@@ -83,16 +87,28 @@ export const MIN_RUN_WORDS = 5
 export const MIN_RUN_CONTENT = 3
 const QUOTE_MAX_CHARS = 280
 
-export type SentenceMatch = { sentence: string; run: string[]; numbers: string[]; grounded: boolean; score: number }
+export type SentenceMatch = {
+  sentence: string
+  run: string[]
+  numbers: string[]
+  grounded: boolean
+  score: number
+}
 
 /** How one sentence of a page matches the answer. Numbers the question already contained do not count. */
-export function matchSentence(sentence: string, answer: string[], questionNumbers: Set<string>): SentenceMatch {
+export function matchSentence(
+  sentence: string,
+  answer: string[],
+  questionNumbers: Set<string>
+): SentenceMatch {
   const s = words(sentence)
   const run = longestSharedRun(s, answer)
   const runContent = run.filter(contentWord).length
   const answerSet = new Set(answer)
   const answerNumbers = specificNumbers(answer)
-  const numbers = [...specificNumbers(s)].filter((n) => answerNumbers.has(n) && !questionNumbers.has(n))
+  const numbers = [...specificNumbers(s)].filter(
+    (n) => answerNumbers.has(n) && !questionNumbers.has(n)
+  )
   const sharedContent = new Set(s.filter((w) => contentWord(w) && answerSet.has(w))).size
   const byRun = run.length >= MIN_RUN_WORDS && runContent >= MIN_RUN_CONTENT
   // a specific number with a shared content word in the same sentence is taken from the page
@@ -106,7 +122,52 @@ export function matchSentence(sentence: string, answer: string[], questionNumber
   }
 }
 
-const clip = (s: string) => (s.length <= QUOTE_MAX_CHARS ? s : s.slice(0, QUOTE_MAX_CHARS - 1).trimEnd() + '…')
+/**
+ * Fraymus Ultimate: the part of a sentence worth showing as the quote. A page without sentence breaks (a Q&A page:
+ * "edited Mar 06 '18 at 05:40 Charlie Brumbaugh 69,741 … 4 Answers 17 For wounds with heavy bleeding …") gives one
+ * long "sentence" whose start is page furniture. The quote starts after the last sentence end or the last number
+ * before the words the answer took (numbers there are dates, scores and counts), at most 40 words back. Pure.
+ */
+const TOKEN = /\d+(?:[.,:]\d+)*|[\p{L}]+(?:['’][\p{L}]+)?/gu
+export function quoteSpan(sentence: string, run: string[]): string {
+  const toks = [...String(sentence).matchAll(TOKEN)].map((m) => ({
+    w: words(m[0])[0] ?? m[0].toLowerCase(),
+    raw: m[0],
+    at: m.index ?? 0,
+  }))
+  if (!run.length || !toks.length) return sentence
+  let start = -1
+  for (let i = 0; i + run.length <= toks.length && start < 0; i++) {
+    if (run.every((w, k) => toks[i + k].w === w)) start = i
+  }
+  if (start < 0) return sentence
+  let from = start
+  while (from > 0 && start - from < 40) {
+    const prev = toks[from - 1]
+    const gap = sentence.slice(prev.at + prev.raw.length, toks[from].at)
+    if (/[.!?]/.test(gap) || /^\d/.test(prev.raw)) break
+    from--
+  }
+  if (from === 0) return sentence
+  const cut = sentence.slice(toks[from].at).trim()
+  return start - from >= 40 ? `…${cut}` : cut
+}
+
+/**
+ * Fraymus Ultimate: a sentence about a different named thing is not what the answer took, even when the wording
+ * matches. Live: the answer about `useEffect` repeated "React makes changes to the DOM" from the line about
+ * `useInsertionEffect`. The first code-style name of a sentence (camelCase, snake_case, or name()) must appear in
+ * the answer. Pure.
+ */
+const CODE_NAME = /\b(?:[a-z]+[A-Z][A-Za-z0-9]*|[a-z]+_[a-z0-9_]+|[A-Za-z_][A-Za-z0-9_]*(?=\())/
+export function namesSomethingElse(sentence: string, answer: string): boolean {
+  const name = String(sentence).match(CODE_NAME)?.[0]
+  if (!name) return false
+  return !new RegExp(`(?<![A-Za-z0-9_])${name}(?![A-Za-z0-9_])`).test(String(answer))
+}
+
+const clip = (s: string) =>
+  s.length <= QUOTE_MAX_CHARS ? s : s.slice(0, QUOTE_MAX_CHARS - 1).trimEnd() + '…'
 
 /**
  * The sources with what the answer took from each: `quoted` and the matching sentence as `quote`, or
@@ -129,15 +190,25 @@ export function groundSources(
   const checked = sources.map((src, index) => {
     const key = src.source || src.title
     let best: SentenceMatch | null = null
+    let bestQuote = ''
     for (const doc of docs) {
       if (keyOf(doc) !== key) continue
-      for (const sentence of sentences(doc.text)) {
+      const all = sentences(doc.text)
+      // a chunk cut in the middle of a word starts with its tail ("ly enough to stop …")
+      const cutMidWord = /^[a-z]/.test(String(doc.text).trimStart())
+      all.forEach((sentence, i) => {
+        if (namesSomethingElse(sentence, answer)) return
         const m = matchSentence(sentence, answerWords, questionNumbers)
-        if (m.grounded && (!best || !best.grounded || m.score > best.score)) best = m
-      }
+        if (!m.grounded || (best?.grounded && m.score <= best.score)) return
+        best = m
+        let q = m.run.length >= MIN_RUN_WORDS ? quoteSpan(sentence, m.run) : sentence
+        if (i === 0 && cutMidWord && q === sentence) q = `…${q.replace(/^\S+\s+/, '')}`
+        bestQuote = q
+      })
     }
-    const out: ChatSource = best?.grounded
-      ? { ...src, quoted: true, quote: clip(best.sentence) }
+    const found = best as SentenceMatch | null
+    const out: ChatSource = found?.grounded
+      ? { ...src, quoted: true, quote: clip(bestQuote) }
       : { ...src, quoted: false }
     return { out, index }
   })
