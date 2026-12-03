@@ -10,6 +10,7 @@ import {
   titleOverlap,
   pickBest,
   decodeEntities,
+  wantsLibraryLookup,
 } from '../../app/utils/library_text.js'
 
 test('the opening of an article: paragraphs before the first section, without tables, references or maths', () => {
@@ -58,4 +59,25 @@ test('a page is chosen only when its title shares a subject word; the best overl
     'Cats',
     'stems match; the first of equals wins'
   )
+})
+
+test('requests to make or calculate something get no library page; small numbers are not subject words', () => {
+  // seen live on 2026-12-03: these two were given a Hemingway story and a volleyball league as sources
+  assert.equal(wantsLibraryLookup('Write a short poem about my cat.'), false)
+  assert.equal(wantsLibraryLookup('What is 17 times 23?'), false)
+  assert.equal(wantsLibraryLookup('Could you compose a haiku about rain'), false)
+  assert.equal(wantsLibraryLookup('what is 15 percent of 80'), false)
+  assert.deepEqual(contentWords('What is 17 times 23?'), ['times'])
+  assert.equal(
+    titleOverlap("2022–23 Italian Women's Volleyball League", contentWords('What is 17 times 23?')),
+    0
+  )
+  // questions about a subject still look things up, years still count
+  assert.equal(wantsLibraryLookup('How do I care for my cat?'), true)
+  assert.equal(wantsLibraryLookup('Why did the Roman Empire fall?'), true)
+  assert.equal(wantsLibraryLookup('What happened in 1066?'), true)
+  assert.deepEqual(contentWords('the 1918 flu'), ['1918', 'flu'])
+  assert.equal(wantsLibraryLookup('How do I write a cover letter?'), true)
+  assert.equal(wantsLibraryLookup('Who wrote the song Yesterday?'), true)
+  assert.equal(wantsLibraryLookup('what is it?'), false)
 })

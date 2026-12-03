@@ -21,6 +21,7 @@ import { resolveSamplerProfile } from '../utils/sampler.js'
 import type { PipelineTrace } from '../../types/rag.js'
 import { buildCitations } from '../utils/rag_prompt.js'
 import { groundSources } from '../utils/grounded_quotes.js'
+import { wantsLibraryLookup } from '../utils/library_text.js'
 import logger from '@adonisjs/core/services/logger'
 import { rm } from 'node:fs/promises'
 import {
@@ -181,7 +182,9 @@ export default class OllamaController {
         [...reqData.messages].reverse().find((m) => m.role === 'user')?.content ?? ''
       const trace = await this.ragPipelineService.buildPrompt(reqData.messages, reqData.model, {
         collection: collectionFilter ?? undefined,
-        skipRetrieval: !ragEnabled,
+        // Fraymus Ultimate: a request to make or calculate something ("a poem about my cat", "17 times 23") gets no
+        // document search either. Measured: both were given unquoted knowledge-base pages as "consulted" sources
+        skipRetrieval: !ragEnabled || !wantsLibraryLookup(askedQuestion),
         // Outpost: never wait long for document search, and answer from the offline library when it finds nothing
         searchTimeoutMs: 8000,
         libraryFallback: (await KVStore.getValue('library.groundAnswers')) ?? true,

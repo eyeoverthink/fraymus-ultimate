@@ -74,12 +74,36 @@ const FILLER = new Set(
 /** The words of a question that carry its subject. Pure. */
 export function contentWords(q: string): string[] {
   return (
-    String(q)
-      .toLowerCase()
-      .match(/[a-z0-9][a-z0-9'+#.-]*/g) || []
+    (
+      String(q)
+        .toLowerCase()
+        .match(/[a-z0-9][a-z0-9'+#.-]*/g) || []
+    )
+      .map((w) => w.replace(/'s$/, '').replace(/[.]+$/, ''))
+      // a number of up to three digits says nothing about a subject ("17 times 23" matched "2022–23 … Volleyball
+      // League"); four digits stay, since a year names one ("1066", "1918 flu")
+      .filter((w) => w.length > 1 && !FILLER.has(w) && !/^\d{1,3}$/.test(w))
   )
-    .map((w) => w.replace(/'s$/, '').replace(/[.]+$/, ''))
-    .filter((w) => w.length > 1 && !FILLER.has(w))
+}
+
+// Fraymus Ultimate: a request to make something (a poem, a joke) or to work something out (17 × 23) is not a
+// question about a subject, and a library page cannot improve the answer — seen live: "a poem about my cat" was
+// given Hemingway's "Cat in the Rain" as a source, "17 times 23" a volleyball league.
+const MAKE_REQUEST = new RegExp(
+  String.raw`^\s*(?:please\s+|can you\s+|could you\s+)?(?:write|compose|make up|draft|create|generate|invent)\b[\s\S]*\b(?:poems?|haikus?|limericks?|sonnets?|songs?|lyrics|raps?|stor(?:y|ies)|jokes?|riddles?|slogans?|names?)\b`,
+  'i'
+)
+const MATH_WORDS = new Set(
+  'times plus minus divided multiplied by over squared cubed root percent sum product difference calculate compute equals x'.split(
+    ' '
+  )
+)
+/** Whether a question is worth a library lookup at all (not a request to make or calculate something). Pure. */
+export function wantsLibraryLookup(q: string): boolean {
+  if (MAKE_REQUEST.test(String(q))) return false
+  const words = contentWords(q)
+  if (/\d/.test(String(q)) && words.every((w) => MATH_WORDS.has(w))) return false
+  return words.length > 0
 }
 const stem = (w: string) => w.replace(/(ies|es|s)$/, '')
 /** How many of the question's content words a title holds (by stem). Pure. */

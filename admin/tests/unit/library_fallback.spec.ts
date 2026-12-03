@@ -143,30 +143,61 @@ test.group('Outpost | library fallback', () => {
     assert.isTrue(trace.fromLibrary)
   })
 
-  test('a slow search is abandoned at the limit, and the next chat skips it', async ({
+  test('a slow search is abandoned at the limit; after two late searches in a row the next chat skips it', async ({
     assert,
   }) => {
+    ;(RagPipelineService as any).searchSlowUntil = 0
+    ;(RagPipelineService as any).lateStreak = 0
     const { service, calls } = makeService({ searchDelayMs: 400, libraryPage: null })
+    const opts = { searchTimeoutMs: 50, skipQueryRewrite: true }
     const t0 = Date.now()
-    const trace = await service.buildPrompt(ask, 'llama3.1:8b', {
-      searchTimeoutMs: 50,
-      skipQueryRewrite: true,
-    })
+    const first = await service.buildPrompt(ask, 'llama3.1:8b', opts)
     assert.isBelow(Date.now() - t0, 350)
-    assert.isTrue(trace.searchTimedOut)
-    const second = await service.buildPrompt(ask, 'llama3.1:8b', {
-      searchTimeoutMs: 50,
-      skipQueryRewrite: true,
-    })
-    assert.isUndefined(second.searchTimedOut, 'skipped, not timed out again')
-    assert.equal(calls.search, 1, 'the second chat does not start a search at all')
+    assert.isTrue(first.searchTimedOut)
+    const second = await service.buildPrompt(ask, 'llama3.1:8b', opts)
+    assert.isTrue(
+      second.searchTimedOut,
+      'one late search is not a pattern: the second chat tries again'
+    )
+    const third = await service.buildPrompt(ask, 'llama3.1:8b', opts)
+    assert.isUndefined(third.searchTimedOut, 'skipped, not timed out again')
+    assert.equal(calls.search, 2, 'the third chat does not start a search at all')
     ;(RagPipelineService as any).searchSlowUntil = 0
   })
 
-  test('Fraymus Ultimate: loading the embedder does not count against the search limit', async ({ assert }) => {
+  test('Fraymus Ultimate: one late search after a restart does not switch document search off', async ({
+    assert,
+  }) => {
+    // live 2026-12-03: the first search after nomad_admin restarted ran past 8 s once, and every chat for the next
+    // 10 minutes answered from the library alone
+    ;(RagPipelineService as any).searchSlowUntil = 0
+    ;(RagPipelineService as any).lateStreak = 0
+    const slow = makeService({ searchDelayMs: 400, libraryPage: null })
+    const first = await slow.service.buildPrompt(ask, 'llama3.1:8b', {
+      searchTimeoutMs: 50,
+      skipQueryRewrite: true,
+    })
+    assert.isTrue(first.searchTimedOut)
+    const fast = makeService({ searchDelayMs: 5, libraryPage: null })
+    const second = await fast.service.buildPrompt(ask, 'llama3.1:8b', {
+      searchTimeoutMs: 50,
+      skipQueryRewrite: true,
+    })
+    assert.isUndefined(second.searchTimedOut)
+    assert.equal(fast.calls.search, 1, 'the next chat searched')
+    assert.equal((RagPipelineService as any).lateStreak, 0, 'a search in time resets the streak')
+  })
+
+  test('Fraymus Ultimate: loading the embedder does not count against the search limit', async ({
+    assert,
+  }) => {
     // live: a one-model Ollama spent ~7 s swapping qwen3:14b for the embedder, and every first search was "too slow"
     ;(RagPipelineService as any).searchSlowUntil = 0
-    const { service, calls } = makeService({ warmDelayMs: 300, searchDelayMs: 10, libraryPage: null })
+    const { service, calls } = makeService({
+      warmDelayMs: 300,
+      searchDelayMs: 10,
+      libraryPage: null,
+    })
     const trace = await service.buildPrompt(ask, 'llama3.1:8b', {
       searchTimeoutMs: 100,
       skipQueryRewrite: true,

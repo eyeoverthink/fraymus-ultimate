@@ -15,7 +15,13 @@ import { DockerService } from '#services/docker_service'
 import Service from '#models/service'
 import { SERVICE_NAMES } from '../../constants/service_names.js'
 import type { RetrievedChunk } from '../../types/rag.js'
-import { decodeEntities, openingText, contentWords, pickBest } from '../utils/library_text.js'
+import {
+  decodeEntities,
+  openingText,
+  contentWords,
+  pickBest,
+  wantsLibraryLookup,
+} from '../utils/library_text.js'
 import { normName } from '../utils/places.js'
 
 // 10 s: one lookup is well under a second on a quiet machine, but seen live at over 4 s while an abandoned
@@ -175,6 +181,7 @@ export class LibrarySearchService {
   async ground(question: string): Promise<RetrievedChunk | null> {
     const t0 = Date.now()
     try {
+      if (!wantsLibraryLookup(question)) return null
       const words = contentWords(question)
       const hits = await this.search(question, 5)
       const best = pickBest(hits, words)

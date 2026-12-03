@@ -17,7 +17,12 @@ import {
   SYSTEM_PROMPTS,
 } from '../../constants/ollama.js'
 import type { OllamaChatMessage } from '../../types/ollama.js'
-import type { PipelineOptions, PipelineTrace, RetrievalFloorStats, RetrievedChunk } from '../../types/rag.js'
+import type {
+  PipelineOptions,
+  PipelineTrace,
+  RetrievalFloorStats,
+  RetrievedChunk,
+} from '../../types/rag.js'
 import { planPrompt } from '../utils/context_budget.js'
 import { estimateMessagesTokens } from '../utils/token_estimate.js'
 import { resolveMinFinalScore } from '../utils/rag_relevance.js'
@@ -56,6 +61,9 @@ export class RagPipelineService {
   places: Pick<PlaceLookupService, 'ground'> = new PlaceLookupService()
   /** Outpost: after a search runs out of time, skip document search for a while instead of waiting every chat. */
   private static searchSlowUntil = 0
+  /** Fraymus Ultimate: late searches in a row. One late search (cold after a restart) is not a pattern. */
+  private static lateStreak = 0
+  static readonly LATE_SEARCHES_BEFORE_BACKOFF = 2
   static readonly SLOW_SEARCH_BACKOFF_MS = 10 * 60_000
 
   /**
@@ -171,7 +179,8 @@ export class RagPipelineService {
           // should not wait for it. A late search finishes in the background and its result is dropped.
           // Fraymus Ultimate: load the embedder first (at most 30 s), so the limit times the search and not a
           // model swap on a one-model Ollama. Optional on the service so test doubles need not provide it.
-          const warm = (this.ragService as { warmEmbeddingModel?: () => Promise<void> }).warmEmbeddingModel
+          const warm = (this.ragService as { warmEmbeddingModel?: () => Promise<void> })
+            .warmEmbeddingModel
           if (warm) {
             let warmTimer: NodeJS.Timeout | undefined
             await Promise.race([
@@ -189,14 +198,29 @@ export class RagPipelineService {
           const got = await Promise.race([search().catch(() => [] as RetrievedChunk[]), late])
           clearTimeout(timer)
           if (got === 'late') {
-            RagPipelineService.searchSlowUntil =
-              Date.now() + RagPipelineService.SLOW_SEARCH_BACKOFF_MS
-            logger.warn(
-              `[RagPipeline] Document search took over ${opts.searchTimeoutMs} ms; skipping it for ${RagPipelineService.SLOW_SEARCH_BACKOFF_MS / 60_000} min`
-            )
+            // Fraymus Ultimate: back off only when searches are late repeatedly. Seen live: the first search after
+            // the admin restarted ran past the limit once, and the old rule turned document search off for 10 min,
+            // so every chat in that window answered from the library alone. A machine too small for its knowledge
+            // base is late every time and still backs off, one chat later.
+            RagPipelineService.lateStreak += 1
+            if (RagPipelineService.lateStreak >= RagPipelineService.LATE_SEARCHES_BEFORE_BACKOFF) {
+              RagPipelineService.searchSlowUntil =
+                Date.now() + RagPipelineService.SLOW_SEARCH_BACKOFF_MS
+              RagPipelineService.lateStreak = 0
+              logger.warn(
+                `[RagPipeline] Document search took over ${opts.searchTimeoutMs} ms ${RagPipelineService.LATE_SEARCHES_BEFORE_BACKOFF} times in a row; skipping it for ${RagPipelineService.SLOW_SEARCH_BACKOFF_MS / 60_000} min`
+              )
+            } else {
+              logger.warn(
+                `[RagPipeline] Document search took over ${opts.searchTimeoutMs} ms; this chat goes without it, the next one tries again`
+              )
+            }
             trace.searchTimedOut = true
             relevantDocs = []
-          } else relevantDocs = got
+          } else {
+            RagPipelineService.lateStreak = 0
+            relevantDocs = got
+          }
         } else {
           relevantDocs = await search()
         }
@@ -221,7 +245,11 @@ export class RagPipelineService {
               ? opts.relevanceCheckModel
               : await this.relevanceJudge.resolveModel(model)
           if (checkModel) {
-            const verdict = await this.relevanceJudge.judge(retrievalQuery, relevantDocs, checkModel)
+            const verdict = await this.relevanceJudge.judge(
+              retrievalQuery,
+              relevantDocs,
+              checkModel
+            )
             relevantDocs = verdict.kept
             trace.retrieved = relevantDocs
             trace.relevanceCheckModel = checkModel
@@ -369,7 +397,8 @@ export class RagPipelineService {
       // chat model evicts that model's cached prefix, so the conversation is
       // re-prefilled from scratch on every turn no matter how stable we keep the
       // ordering. A small dedicated model keeps the chat model's cache intact.
-      const rewriteModel = (await resolveTasksModel(this.ollamaService, model, undefined, '[RAG]')) ?? model
+      const rewriteModel =
+        (await resolveTasksModel(this.ollamaService, model, undefined, '[RAG]')) ?? model
 
       // A rewrite is a mechanical transformation, and QUERY_REWRITE_MAX_TOKENS is far
       // too small a budget for a reasoning model to think and then answer — it would
@@ -436,5 +465,4 @@ export class RagPipelineService {
       return { query: lastUserMessage?.content ?? null, didRewrite: false }
     }
   }
-
 }
