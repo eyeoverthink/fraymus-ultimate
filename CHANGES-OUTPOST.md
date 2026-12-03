@@ -224,3 +224,40 @@ here, and each changed place in the code carries a comment starting with `Outpos
 - **Tests:** `admin/tests/unit/library_text.spec.ts` (make and calculate requests, numbers and years, questions
   that still look things up), `admin/tests/unit/library_fallback.spec.ts` (two late searches before backing off;
   late once then in time keeps searching).
+
+## 13. Quotes start at the words the answer used (1.6.0)
+- **Why:** measured with the same ten questions as section 12. The quote under a source was the whole "sentence"
+  holding the words the answer repeated. On a Q&A page with no sentence breaks that "sentence" began with page
+  furniture ("edited Mar 06 '18 at 05:40 Charlie Brumbaugh 69,741 …"). The `useEffect` answer repeated a phrase
+  the React page uses about `useInsertionEffect`, and that line became the quote. A chunk cut mid-word gave
+  quotes beginning "ly enough to stop …".
+- **Change:** `quoteSpan()` starts the quote after the last sentence end or the last number before the matched
+  words (at most 40 words back). `namesSomethingElse()` refuses a sentence whose first code-style name
+  (camelCase, snake_case, `name()`) does not appear in the answer. A chunk that starts mid-word drops the broken
+  word and starts with "…". Section 8's rule (a source is quoted only when the answer repeats it) is unchanged.
+- **Files:** `admin/app/utils/grounded_quotes.ts`. **Tests:** `admin/tests/unit/grounded_quotes.spec.ts`.
+
+## 14. Topographic layer: hillshade and contour lines (1.6.0)
+- **Why:** "Add topographic map tiles for download" is the most-voted request on NOMAD's public roadmap (#47).
+- **Change:** Maps settings → Topographic Layer lists each downloaded map region with its terrain's tile count,
+  estimated size and detail, and downloads it: terrarium elevation tiles from the open Terrain Tiles set
+  (Mapzen, AWS Open Data; no key, GET only), the deepest zoom up to 12 that keeps the region within 2,500 tiles,
+  coarse zooms first, each file checked to be a PNG, one region at a time, Stop and Resume. Tiles are kept in
+  `storage/maps/terrain/{z}/{x}/{y}.png` and served with the map files. The map style gets one `raster-dem`
+  source and one `hillshade` layer per region, limited to the region's bounds and placed in that region's layer
+  stack after land and water, before roads. Contour lines are traced in the browser from the same tiles by
+  `maplibre-contour` (BSD-3-Clause) in a web worker, labelled in metres or feet by the map's unit switch. A Topo
+  switch on the map turns both off and on.
+- **Measured:** Arizona 1,874 tiles, 32.3 MB, 45 s; Great Britain 2,271 tiles, 34.3 MB, 52 s. Heights read
+  from the served tiles: Humphreys Peak 3,843 m (reference 3,852 m), Bell Rock 1,453 m (1,499 m), Phantom
+  Ranch 815 m (756 m); the last two are a narrow butte and a canyon floor at ~60 m a pixel.
+- **Limits:** a region that crosses the 180° line (Alaska) is not offered; detail stops at zoom 12 (~38 m a
+  pixel at the equator).
+- **Credit:** the elevation data's attribution is added to the map whenever the layer is shown.
+- **Files:** `admin/app/utils/terrain_tiles.ts`, `admin/app/services/terrain_service.ts`,
+  `admin/app/services/map_service.ts`, `admin/app/controllers/maps_controller.ts`, `admin/start/routes.ts`,
+  `admin/inertia/components/maps/topo_layers.ts`, `admin/inertia/components/maps/TopoToggle.tsx`,
+  `admin/inertia/components/maps/MapComponent.tsx`, `admin/inertia/components/TopoTerrainCard.tsx`,
+  `admin/inertia/pages/settings/maps.tsx`, `admin/inertia/lib/api.ts`, `admin/package.json`.
+- **Tests:** `admin/tests/unit/terrain_tiles.spec.ts` (tile maths, zoom under a budget, PMTiles header bounds,
+  terrarium decoding, the PNG check, where the hillshade goes in the style).
