@@ -43,6 +43,22 @@ function serializeChatRequest(chatRequest: OllamaChatRequestWithImages): {
 export type EmbedderInfo = { status: 'same' | 'missing' | 'different' | 'unverified' | 'no-local'; localDigest?: string | null; remoteDigest?: string | null }
 export type HostAiServer = { url: string; reachable: boolean; version?: string; models?: number; embedder?: EmbedderInfo; advice?: string }
 
+/** Fraymus Ultimate: the topographic layer's per-region status (see app/services/terrain_service.ts). */
+export type TerrainRegionStatus = {
+  region: string
+  zoom: number
+  tiles: number
+  estimateBytes: number
+  done: number
+  bytes: number
+  complete: boolean
+}
+export type TerrainStatus = {
+  regions: TerrainRegionStatus[]
+  running: { region: string; done: number; total: number; failed: number; seconds: number } | null
+  lastError: { region: string; message: string } | null
+}
+
 class API {
   private client: AxiosInstance
 
@@ -189,6 +205,33 @@ class API {
         '/maps/download-remote-preflight',
         { url }
       )
+      return response.data
+    })()
+  }
+
+  /** Fraymus Ultimate: topographic layer status per downloaded map region. */
+  async getTerrainStatus() {
+    return catchInternal(async () => {
+      const response = await this.client.get<TerrainStatus>('/maps/terrain')
+      return response.data
+    })()
+  }
+
+  /** Fraymus Ultimate: download one region's terrain; the reason is returned when it cannot start. */
+  async startTerrainDownload(region: string) {
+    return catchInternal(async () => {
+      const response = await this.client.post<{ started: boolean; message: string }>(
+        `/maps/terrain/${encodeURIComponent(region)}`,
+        {},
+        { validateStatus: () => true }
+      )
+      return response.data
+    })()
+  }
+
+  async cancelTerrainDownload() {
+    return catchInternal(async () => {
+      const response = await this.client.post<{ cancelled: boolean }>('/maps/terrain/cancel')
       return response.data
     })()
   }

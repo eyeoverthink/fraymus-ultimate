@@ -269,6 +269,18 @@ router
       tags: ['maps'],
       request: mapExtractValidator,
     })
+    documented(router.get('/terrain', [MapsController, 'terrain']), {
+      summary: 'Topographic layer: terrain status for every downloaded map region',
+      tags: ['maps'],
+    })
+    documented(router.post('/terrain/cancel', [MapsController, 'terrainCancel']), {
+      summary: 'Stop the running terrain download (fetched tiles are kept)',
+      tags: ['maps'],
+    })
+    documented(router.post('/terrain/:region', [MapsController, 'terrainStart']), {
+      summary: 'Download the terrain (elevation tiles) for one map region',
+      tags: ['maps'],
+    })
     documented(router.get('/markers', [MapsController, 'listMarkers']), {
       summary: 'List map markers',
       tags: ['maps'],

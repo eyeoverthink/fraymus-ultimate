@@ -16,6 +16,7 @@ import CuratedCollectionCard from '~/components/CuratedCollectionCard'
 import CountryPickerModal from '~/components/CountryPickerModal'
 import type { CollectionWithStatus } from '../../../types/collections'
 import ActiveDownloads from '~/components/ActiveDownloads'
+import TopoTerrainCard from '~/components/TopoTerrainCard'
 import Alert from '~/components/Alert'
 import { formatBytes } from '~/lib/util'
 import { hasDownloadedGlobalMap } from '~/lib/global_map_banner'
@@ -449,6 +450,7 @@ export default function MapsManager(props: {
             data={props.maps.regionFiles || []}
           />
           <ActiveDownloads filetype="map" withHeader />
+          <TopoTerrainCard />
         </main>
       </div>
     </SettingsLayout>

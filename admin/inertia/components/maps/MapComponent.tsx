@@ -20,6 +20,8 @@ import CoordinateOverlay from './CoordinateOverlay'
 import ViewMapMarkerPopup from './ViewMapMarkerPopup'
 import MapMarkerFormPopup from './MapMarkerFormPopup'
 import ScaleUnitToggle from './ScaleUnitSelector'
+import TopoToggle from './TopoToggle'
+import { applyTopo, terrainRegions } from './topo_layers'
 
 type ScaleUnit = 'imperial' | 'metric' | 'nautical'
 
@@ -159,6 +161,19 @@ export default function MapComponent({
 
   const [scaleUnit, setScaleUnit] = useState<ScaleUnit>(getInitialScaleUnit)
 
+  // Fraymus Ultimate: topographic layer (hillshade + contours) when terrain has been downloaded
+  const [hasTerrain, setHasTerrain] = useState(false)
+  const [topoOn, setTopoOn] = useState(() => localStorage.getItem('nomad:map-topo') !== 'off')
+  useEffect(() => {
+    const map = mapRef.current?.getMap()
+    if (!map || !hasTerrain) return
+    try {
+      applyTopo(map, maplibregl, { visible: topoOn, unit: scaleUnit })
+    } catch (err) {
+      console.warn('[Topo] could not apply the topographic layer', err)
+    }
+  }, [hasTerrain, topoOn, scaleUnit])
+
   // Resolve the initial view once at mount: saved view → default. Lazy so it isn't recomputed
   // on every render.
   const [initialViewState] = useState(() => getSavedMapView() ?? DEFAULT_MAP_VIEW)
@@ -275,6 +290,8 @@ export default function MapComponent({
 
   const handleMapLoad = useCallback(() => {
     flyToLocationParams()
+    const map = mapRef.current?.getMap()
+    if (map) setHasTerrain(terrainRegions(map).length > 0)
   }, [flyToLocationParams])
 
   const handleMapClick = useCallback(
@@ -426,6 +443,21 @@ export default function MapComponent({
                 </div>
               </div>
             </Marker>
+          )}
+
+          {hasTerrain && (
+            <TopoToggle
+              on={topoOn}
+              onChange={(on) => {
+                setTopoOn(on)
+                try {
+                  localStorage.setItem('nomad:map-topo', on ? 'on' : 'off')
+                } catch {
+                  // ignore persistence failures (private mode, quota)
+                }
+              }}
+              onMouseEnter={hideCoordinates}
+            />
           )}
 
           <ScaleUnitToggle

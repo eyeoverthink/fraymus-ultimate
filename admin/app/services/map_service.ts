@@ -36,6 +36,8 @@ import {
   buildPmtilesExtractArgs,
 } from '../../constants/map_regions.js'
 import { CountriesService } from './countries_service.js'
+import { TerrainService } from './terrain_service.js'
+import { withTerrain } from '../utils/terrain_tiles.js'
 import { execFile } from 'child_process'
 import { createHash, randomBytes } from 'crypto'
 import { tmpdir } from 'os'
@@ -383,6 +385,19 @@ export class MapService implements IMapService {
       urlJoin(baseUrl, 'sprites/v4/light'),
       urlJoin(baseUrl, 'fonts/{fontstack}/{range}.pbf')
     )
+
+    // Fraymus Ultimate: hillshade from downloaded terrain (roadmap #47). A failure here never costs the map.
+    try {
+      const terrain = await new TerrainService().drawable()
+      if (terrain.length) {
+        const tiles = `${this.getPublicFileBaseUrl(host, 'terrain', protocol).replace(/\/$/, '')}/{z}/{x}/{y}.png`
+        withTerrain(styles, terrain, tiles)
+      }
+    } catch (err) {
+      logger.warn(
+        `[MapService] terrain left out of the style: ${err instanceof Error ? err.message : err}`
+      )
+    }
 
     return styles
   }

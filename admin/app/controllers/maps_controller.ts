@@ -16,6 +16,7 @@ import {
 import { inject } from '@adonisjs/core'
 import type { HttpContext } from '@adonisjs/core/http'
 import vine from '@vinejs/vine'
+import { TerrainService } from '#services/terrain_service'
 
 @inject()
 export default class MapsController {
@@ -181,6 +182,27 @@ export default class MapsController {
 
     const styles = await this.mapService.generateStylesJSON(request.host(), protocol)
     return response.json(styles)
+  }
+
+  /** Fraymus Ultimate: terrain (topographic layer) status for every downloaded map region. */
+  async terrain({}: HttpContext) {
+    const service = new TerrainService()
+    return { regions: await service.regions(), ...service.status() }
+  }
+
+  /** Fraymus Ultimate: start fetching one region's terrain tiles (one region at a time). */
+  async terrainStart({ params, response }: HttpContext) {
+    const region = String(params.region ?? '')
+    if (!/^[A-Za-z0-9_-]{1,80}$/.test(region)) {
+      return response.status(400).send({ started: false, message: 'Invalid region name.' })
+    }
+    const result = await new TerrainService().start(region)
+    return result.started ? result : response.status(409).send(result)
+  }
+
+  /** Fraymus Ultimate: stop the running terrain download; fetched tiles are kept and a new start resumes. */
+  async terrainCancel({}: HttpContext) {
+    return { cancelled: new TerrainService().cancel() }
   }
 
   async delete({ request, response }: HttpContext) {
