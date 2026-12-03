@@ -40,7 +40,7 @@ function serializeChatRequest(chatRequest: OllamaChatRequestWithImages): {
 }
 
 /** Outpost: the search-model comparison and a detected AI server (see app/utils/host_ai.ts). */
-export type EmbedderInfo = { status: 'same' | 'missing' | 'different' | 'no-local'; localDigest?: string | null; remoteDigest?: string | null }
+export type EmbedderInfo = { status: 'same' | 'missing' | 'different' | 'unverified' | 'no-local'; localDigest?: string | null; remoteDigest?: string | null }
 export type HostAiServer = { url: string; reachable: boolean; version?: string; models?: number; embedder?: EmbedderInfo; advice?: string }
 
 class API {
