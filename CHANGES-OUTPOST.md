@@ -202,3 +202,25 @@ here, and each changed place in the code carries a comment starting with `Outpos
   `admin/inertia/pages/settings/models.tsx`, `admin/inertia/components/chat/*`.
 - **Tests:** `admin/tests/unit/gpu_lock.spec.ts` (lock meaning, stale locks, unreadable paths, waiting with a
   fake clock, the path rule). The chat controller test fakes gained `awaitGpu`.
+
+## 12. No sources for poems and sums; one slow search no longer turns document search off (1.5.0)
+- **Why:** measured with ten fixed questions on a running install (`qwen3:14b`, a large knowledge base, the
+  offline library). "Write a short poem about my cat" was given Hemingway's *Cat in the Rain* by the library
+  fallback, or two unquoted knowledge-base pages. "What is 17 times 23?" was given the *2022–23 Italian Women's
+  Volleyball League*, because the number 23 counted as a subject word. The answers were right; the Sources
+  under them were nonsense. Separately, right after the admin container restarted, the first document search
+  ran past the 8 s limit once, and the slow-search rule (section 2) then switched document search off for 10
+  minutes, so every chat in that window answered from the library alone.
+- **Change:** `wantsLibraryLookup()` in `library_text.ts` recognises requests to make something (write or
+  compose a poem, story, joke, song, haiku…) and plain calculations; such chats skip both document search and
+  the library. Numbers of up to three digits are no longer subject words (four-digit years still are). The
+  slow-search rule now backs off only after two late searches in a row; a search in time resets the count. A
+  machine too small for its knowledge base is late every time and still backs off, one chat later.
+- **Measured after:** poem 10.0 s → 2.1 s and sum 8.8 s → 0.9 s, both with no sources (no query rewrite, no
+  vector search); the eight real questions keep their sources. After a restart: one late search, the log says
+  the next chat tries again, and it does.
+- **Files:** `admin/app/utils/library_text.ts`, `admin/app/services/library_search_service.ts`,
+  `admin/app/services/rag_pipeline_service.ts`, `admin/app/controllers/ollama_controller.ts`.
+- **Tests:** `admin/tests/unit/library_text.spec.ts` (make and calculate requests, numbers and years, questions
+  that still look things up), `admin/tests/unit/library_fallback.spec.ts` (two late searches before backing off;
+  late once then in time keeps searching).
