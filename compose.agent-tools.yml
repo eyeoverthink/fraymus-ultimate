@@ -86,6 +86,9 @@ services:
         max-file: "3"
     environment:
       - HF_HUB_OFFLINE=1
+      # onnxruntime and CTranslate2 start a thread per core by default (24 here); keep them to the 4 CPUs allowed
+      - OMP_NUM_THREADS=4
+      - VOICE_THREADS=4
     volumes:
       - /mnt/d/Models/fraymus-video-studio:/models/studio:ro
       - /mnt/d/Models/huggingface/hub:/models/hf-hub:ro
@@ -99,7 +102,7 @@ services:
       - no-new-privileges:true
     mem_limit: 3g
     cpus: 4
-    pids_limit: 128
+    pids_limit: 512
 
   # stage 3: reverse tunnel to ComfyUI on Windows loopback. The front port (8188) is only on the Docker network; the
   # back port is published on WSL's 127.0.0.1 only, which Windows reaches as 127.0.0.1:18188. Nothing on the LAN.

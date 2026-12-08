@@ -47,6 +47,7 @@ export default class AgentMediaController {
       return response.status(r.status === 'unavailable' ? 503 : 502).send({ message: r.message })
     response.header('Content-Type', 'audio/wav')
     response.header('X-TTS-Engine', r.engine)
+    if (r.seconds) response.header('X-Audio-Seconds', r.seconds.toFixed(2))
     response.header('Cache-Control', 'no-store')
     return response.send(Buffer.from(r.wav))
   }

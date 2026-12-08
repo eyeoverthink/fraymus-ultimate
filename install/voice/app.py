@@ -40,12 +40,17 @@ _engines: dict = {}
 
 def _kokoro():
     if "kokoro" not in _engines:
+        import onnxruntime as ort
         from kokoro_onnx import Kokoro
 
-        _engines["kokoro"] = Kokoro(
-            os.path.join(STUDIO, "kokoro", "kokoro-v1.0.onnx"),
-            os.path.join(STUDIO, "kokoro", "voices-v1.0.bin"),
+        # onnxruntime starts one thread per core by default (24 on this machine); keep it to the container's CPUs
+        opts = ort.SessionOptions()
+        opts.intra_op_num_threads = THREADS
+        opts.inter_op_num_threads = 1
+        session = ort.InferenceSession(
+            os.path.join(STUDIO, "kokoro", "kokoro-v1.0.onnx"), opts, providers=["CPUExecutionProvider"]
         )
+        _engines["kokoro"] = Kokoro.from_session(session, os.path.join(STUDIO, "kokoro", "voices-v1.0.bin"))
     return _engines["kokoro"]
 
 
@@ -61,7 +66,10 @@ def piper_path(voice: str | None = None) -> str | None:
 def _piper(path: str):
     key = f"piper:{path}"
     if key not in _engines:
-        from piper import PiperVoice
+        try:
+            from piper_tts import PiperVoice  # piper-tts >= 1.3 name
+        except ImportError:
+            from piper import PiperVoice
 
         _engines[key] = PiperVoice.load(path)
     return _engines[key]
