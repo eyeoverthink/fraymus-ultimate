@@ -146,7 +146,7 @@ export async function* runAgentLoop(opts: AgentLoopOptions): AsyncGenerator<Loop
             phase: 'note',
             round,
             name: 'context',
-            summary: `shortened ${fit.trimmed} older tool result${fit.trimmed === 1 ? '' : 's'} to fit the context window`,
+            summary: `shortened ${fit.trimmed} tool result${fit.trimmed === 1 ? '' : 's'} to fit the context window (${opts.budget.maxPromptTokens} tokens for the prompt)`,
           },
         }
       }

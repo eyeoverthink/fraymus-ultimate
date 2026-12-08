@@ -48,9 +48,10 @@ export function fitToBudget<T extends BudgetMessage>(
   const last = toolIdx.at(-1)
   if (tokens > maxPromptTokens && last !== undefined) {
     const c = text(out[last].content)
-    // keep a head of the newest result, sized to what is left
+    // keep a head of the newest result, sized to what is left, but never less than its first 1,500 characters:
+    // the status and the first findings come first, and a model told nothing tends to guess
     const over = tokens - maxPromptTokens
-    const keepChars = Math.max(200, c.length - over * 4 - 200)
+    const keepChars = Math.max(1500, c.length - over * 4 - 200)
     if (keepChars < c.length) {
       out[last].content = `${c.slice(0, keepChars)}\n...[cut to fit the context window]`
       trimmed++
