@@ -95,7 +95,8 @@ services:
     user: "65534:65534"
     read_only: true
     tmpfs:
-      - /tmp:size=96m
+      # exec: Kokoro's phonemizer copies libespeak-ng into a temp folder and loads it from there
+      - /tmp:size=128m,exec
     cap_drop:
       - ALL
     security_opt:
