@@ -82,6 +82,7 @@ export default class SettingsController {
     const ragEnabled = await KVStore.getValue('rag.enabled')
     // Fraymus Ultimate (agent tools)
     const agentTools = await KVStore.getValue('ai.agentTools')
+    const runShell = await KVStore.getValue('ai.runShell')
     // Outpost settings
     const libraryGroundAnswers = await KVStore.getValue('library.groundAnswers')
     const libraryPlaceAnswers = await KVStore.getValue('library.placeAnswers')
@@ -124,6 +125,7 @@ export default class SettingsController {
           tasksModel: tasksModel ?? '',
           ragEnabled: ragEnabled ?? true,
           agentTools: agentTools ?? true,
+          runShell: runShell === true,
           libraryGroundAnswers: libraryGroundAnswers ?? true,
           libraryPlaceAnswers: libraryPlaceAnswers ?? true,
           allowRemoteModelDelete: allowRemoteModelDelete ?? false,

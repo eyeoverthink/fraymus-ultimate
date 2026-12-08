@@ -30,7 +30,29 @@ export default function ModelsPage(props: {
   models: {
     availableModels: NomadOllamaModel[]
     installedModels: NomadInstalledModel[]
-    settings: { chatSuggestionsEnabled: boolean; aiAssistantCustomName: string; remoteOllamaUrl: string; ollamaFlashAttention: boolean; autoThinking: boolean; agentTools: boolean; tasksModel: string; ragEnabled: boolean; libraryGroundAnswers: boolean; libraryPlaceAnswers: boolean; allowRemoteModelDelete: boolean; unloadSharedModels: boolean; embedServerMode: string; embedRoute: { where: 'own' | 'chat'; reason: string } | null; gpuLockPath: string; gpuLockMaxWait: number; contextWindow: string; minRelevance: number; relevanceCheck: boolean; responseStyle: string }
+    settings: {
+      chatSuggestionsEnabled: boolean
+      aiAssistantCustomName: string
+      remoteOllamaUrl: string
+      ollamaFlashAttention: boolean
+      autoThinking: boolean
+      agentTools: boolean
+      runShell: boolean
+      tasksModel: string
+      ragEnabled: boolean
+      libraryGroundAnswers: boolean
+      libraryPlaceAnswers: boolean
+      allowRemoteModelDelete: boolean
+      unloadSharedModels: boolean
+      embedServerMode: string
+      embedRoute: { where: 'own' | 'chat'; reason: string } | null
+      gpuLockPath: string
+      gpuLockMaxWait: number
+      contextWindow: string
+      minRelevance: number
+      relevanceCheck: boolean
+      responseStyle: string
+    }
     /** Effective window per installed model, as resolved by ContextWindowService. */
     resolvedContextWindows?: Record<string, number>
   }
@@ -53,15 +75,24 @@ export default function ModelsPage(props: {
   const [ragEnabled, setRagEnabled] = useState(props.models.settings.ragEnabled)
   // Fraymus Ultimate (agent tools)
   const [agentTools, setAgentTools] = useState(props.models.settings.agentTools)
+  const [runShell, setRunShell] = useState(props.models.settings.runShell ?? false)
   // Outpost settings
-  const [libraryGroundAnswers, setLibraryGroundAnswers] = useState(props.models.settings.libraryGroundAnswers)
-  const [allowRemoteModelDelete, setAllowRemoteModelDelete] = useState(props.models.settings.allowRemoteModelDelete)
-  const [unloadSharedModels, setUnloadSharedModels] = useState(props.models.settings.unloadSharedModels)
+  const [libraryGroundAnswers, setLibraryGroundAnswers] = useState(
+    props.models.settings.libraryGroundAnswers
+  )
+  const [allowRemoteModelDelete, setAllowRemoteModelDelete] = useState(
+    props.models.settings.allowRemoteModelDelete
+  )
+  const [unloadSharedModels, setUnloadSharedModels] = useState(
+    props.models.settings.unloadSharedModels
+  )
   // Fraymus Ultimate: keep search-model vectors on NOMAD's own container when it gives the same ones
   const [embedOwn, setEmbedOwn] = useState(props.models.settings.embedServerMode !== 'chat')
   const [gpuLockPath, setGpuLockPath] = useState(props.models.settings.gpuLockPath)
   const [gpuLockMaxWait, setGpuLockMaxWait] = useState(String(props.models.settings.gpuLockMaxWait))
-  const [libraryPlaceAnswers, setLibraryPlaceAnswers] = useState(props.models.settings.libraryPlaceAnswers)
+  const [libraryPlaceAnswers, setLibraryPlaceAnswers] = useState(
+    props.models.settings.libraryPlaceAnswers
+  )
   const [tasksModel, setTasksModel] = useState(props.models.settings.tasksModel)
   const [contextWindow, setContextWindow] = useState(props.models.settings.contextWindow)
   const [minRelevance, setMinRelevance] = useState(String(props.models.settings.minRelevance))
@@ -77,7 +108,11 @@ export default function ModelsPage(props: {
   // Outpost: AI servers on this machine, the search-model check and its offline copy
   const [hostServers, setHostServers] = useState<HostAiServer[] | null>(null)
   const [hostDetecting, setHostDetecting] = useState(false)
-  const [embedderNotice, setEmbedderNotice] = useState<{ text: string; canCopy: boolean; needsConfirm: boolean } | null>(null)
+  const [embedderNotice, setEmbedderNotice] = useState<{
+    text: string
+    canCopy: boolean
+    needsConfirm: boolean
+  } | null>(null)
   const [embedderCopying, setEmbedderCopying] = useState(false)
 
   async function handleDetectHostAi() {
@@ -111,7 +146,8 @@ export default function ModelsPage(props: {
       const res = await api.configureRemoteOllama(remoteOllamaUrl || null, acceptEmbedderChange)
       if (res && !res.success) {
         setRemoteOllamaError(res.message)
-        if (res.embedder?.status === 'different') setEmbedderNotice({ text: res.message, canCopy: false, needsConfirm: true })
+        if (res.embedder?.status === 'different')
+          setEmbedderNotice({ text: res.message, canCopy: false, needsConfirm: true })
       }
       if (res?.success) {
         addNotification({ message: res.message, type: 'success' })
@@ -122,7 +158,8 @@ export default function ModelsPage(props: {
         router.reload()
       }
     } catch (error: any) {
-      const msg = error?.response?.data?.message || error?.message || 'Failed to configure remote Ollama.'
+      const msg =
+        error?.response?.data?.message || error?.message || 'Failed to configure remote Ollama.'
       setRemoteOllamaError(msg)
     } finally {
       setRemoteOllamaSaving(false)
@@ -157,7 +194,11 @@ export default function ModelsPage(props: {
   const forceRefreshRef = useRef(false)
   const [isForceRefreshing, setIsForceRefreshing] = useState(false)
 
-  const { data: availableModelData, isFetching, refetch } = useQuery({
+  const {
+    data: availableModelData,
+    isFetching,
+    refetch,
+  } = useQuery({
     queryKey: ['ollama', 'availableModels', query, limit],
     queryFn: async () => {
       const force = forceRefreshRef.current
@@ -215,7 +256,10 @@ export default function ModelsPage(props: {
         })
       } else {
         // Outpost: say why a model was not deleted (e.g. it is on a shared remote server)
-        addNotification({ message: res.message || `The model was not deleted: ${modelName}.`, type: 'error' })
+        addNotification({
+          message: res.message || `The model was not deleted: ${modelName}.`,
+          type: 'error',
+        })
       }
       closeAllModals()
       router.reload()
@@ -391,6 +435,16 @@ export default function ModelsPage(props: {
                 label="Let the assistant use tools"
                 description="Models that support tools can search the web, read web pages, search your knowledge base and offline library, and run Python in a sandbox, and decide for themselves when to. Off: the knowledge base and library are searched before every answer, as before."
               />
+              {/* Fraymus Ultimate (agent tools, stage 4) */}
+              <Switch
+                checked={runShell}
+                onChange={(newVal) => {
+                  setRunShell(newVal)
+                  updateSettingMutation.mutate({ key: 'ai.runShell', value: newVal })
+                }}
+                label="Let the assistant run shell commands (sandboxed)"
+                description="Off by default. Each command runs in a throwaway container with no network, a read-only system and an empty scratch folder (256 MB, 1 CPU, 30 s); it cannot see your files or this server. Every command and its output are recorded with sha256 receipts in storage/agent-shell."
+              />
               <Switch
                 checked={ragEnabled}
                 onChange={(newVal) => {
@@ -426,7 +480,10 @@ export default function ModelsPage(props: {
                   checked={allowRemoteModelDelete}
                   onChange={(newVal) => {
                     setAllowRemoteModelDelete(newVal)
-                    updateSettingMutation.mutate({ key: 'ai.allowRemoteModelDelete', value: newVal })
+                    updateSettingMutation.mutate({
+                      key: 'ai.allowRemoteModelDelete',
+                      value: newVal,
+                    })
                   }}
                   label="Allow deleting models on the remote server"
                   description="Your AI models live on a remote server that other apps may also use. Leave this off so deleting a model here cannot remove it for them."
@@ -449,7 +506,10 @@ export default function ModelsPage(props: {
                     checked={embedOwn}
                     onChange={(newVal) => {
                       setEmbedOwn(newVal)
-                      updateSettingMutation.mutate({ key: 'ai.embedServer', value: newVal ? 'auto' : 'chat' })
+                      updateSettingMutation.mutate({
+                        key: 'ai.embedServer',
+                        value: newVal ? 'auto' : 'chat',
+                      })
                     }}
                     label="Make search vectors on NOMAD's own AI container"
                     description="Document search turns each question into a vector with a small search model. On a shared AI server that request waits behind other apps and can push their chat model out of memory. When NOMAD's own AI container has the same search model and gives the same vectors, it does this on its CPU instead (a search question takes milliseconds there)."
@@ -473,7 +533,9 @@ export default function ModelsPage(props: {
                 placeholder="/gpu-lock/gpu.lock"
                 value={gpuLockPath}
                 onChange={(e) => setGpuLockPath(e.target.value)}
-                onBlur={() => updateSettingMutation.mutate({ key: 'ai.gpuLockPath', value: gpuLockPath.trim() })}
+                onBlur={() =>
+                  updateSettingMutation.mutate({ key: 'ai.gpuLockPath', value: gpuLockPath.trim() })
+                }
               />
               {gpuLockPath.trim() && (
                 <Input
@@ -493,7 +555,7 @@ export default function ModelsPage(props: {
               <Input
                 name="aiAssistantCustomName"
                 label="Assistant Name"
-                helpText='Give your AI assistant a custom name that will be used in the chat interface and other areas of the application.'
+                helpText="Give your AI assistant a custom name that will be used in the chat interface and other areas of the application."
                 placeholder="AI Assistant"
                 value={aiAssistantCustomName}
                 onChange={(e) => setAiAssistantCustomName(e.target.value)}
@@ -631,8 +693,9 @@ export default function ModelsPage(props: {
           <StyledSectionHeader title="Remote Connection" className="mt-8 mb-4" />
           <div className="bg-surface-primary rounded-lg border-2 border-border-subtle p-6">
             <p className="text-sm text-text-secondary mb-4">
-              Connect to any OpenAI-compatible API server — Ollama, LM Studio, llama.cpp, and others are all supported.
-              For remote Ollama instances, the host must be started with <code className="bg-surface-secondary px-1 rounded">OLLAMA_HOST=0.0.0.0</code>.
+              Connect to any OpenAI-compatible API server — Ollama, LM Studio, llama.cpp, and others
+              are all supported. For remote Ollama instances, the host must be started with{' '}
+              <code className="bg-surface-secondary px-1 rounded">OLLAMA_HOST=0.0.0.0</code>.
             </p>
             <div className="flex items-end gap-3">
               <div className="flex-1">
@@ -673,12 +736,18 @@ export default function ModelsPage(props: {
             </div>
             {/* Outpost: an Ollama already on this machine, and the search model's offline copy */}
             <div className="mt-4 flex flex-wrap items-center gap-3">
-              <StyledButton variant="secondary" onClick={handleDetectHostAi} loading={hostDetecting} disabled={hostDetecting}>
+              <StyledButton
+                variant="secondary"
+                onClick={handleDetectHostAi}
+                loading={hostDetecting}
+                disabled={hostDetecting}
+              >
                 Find AI already on this machine
               </StyledButton>
               {hostServers && hostServers.length === 0 && (
                 <span className="text-sm text-text-secondary">
-                  None found at host.docker.internal:11434. On Windows with WSL, enter the PC's own address instead.
+                  None found at host.docker.internal:11434. On Windows with WSL, enter the PC's own
+                  address instead.
                 </span>
               )}
             </div>
@@ -699,15 +768,29 @@ export default function ModelsPage(props: {
             )}
             {embedderNotice && (
               <div className="mt-4">
-                <Alert type="warning" variant="bordered" title="Search model" message={embedderNotice.text} />
+                <Alert
+                  type="warning"
+                  variant="bordered"
+                  title="Search model"
+                  message={embedderNotice.text}
+                />
                 <div className="mt-2 flex gap-3">
                   {embedderNotice.canCopy && (
-                    <StyledButton variant="primary" onClick={handleCopyEmbedder} loading={embedderCopying} disabled={embedderCopying}>
+                    <StyledButton
+                      variant="primary"
+                      onClick={handleCopyEmbedder}
+                      loading={embedderCopying}
+                      disabled={embedderCopying}
+                    >
                       Copy the search model (no internet needed)
                     </StyledButton>
                   )}
                   {embedderNotice.needsConfirm && (
-                    <StyledButton variant="danger" onClick={() => handleSaveRemoteOllama(true)} loading={remoteOllamaSaving}>
+                    <StyledButton
+                      variant="danger"
+                      onClick={() => handleSaveRemoteOllama(true)}
+                      loading={remoteOllamaSaving}
+                    >
                       Switch anyway
                     </StyledButton>
                   )}
@@ -744,7 +827,7 @@ export default function ModelsPage(props: {
               onClick={handleForceRefresh}
               icon="IconRefresh"
               loading={isForceRefreshing}
-              className='mt-1'
+              className="mt-1"
             >
               Refresh Models
             </StyledButton>
@@ -813,7 +896,9 @@ export default function ModelsPage(props: {
                                 </span>
                               </td>
                               <td className="px-6 py-4 whitespace-nowrap">
-                                <span className="text-sm text-text-secondary">{tag.input || 'N/A'}</span>
+                                <span className="text-sm text-text-secondary">
+                                  {tag.input || 'N/A'}
+                                </span>
                               </td>
                               <td className="px-6 py-4 whitespace-nowrap">
                                 <span className="text-sm text-text-secondary">
@@ -821,7 +906,9 @@ export default function ModelsPage(props: {
                                 </span>
                               </td>
                               <td className="px-6 py-4 whitespace-nowrap">
-                                <span className="text-sm text-text-secondary">{tag.size || 'N/A'}</span>
+                                <span className="text-sm text-text-secondary">
+                                  {tag.size || 'N/A'}
+                                </span>
                               </td>
                               <td className="px-6 py-4 whitespace-nowrap">
                                 <StyledButton

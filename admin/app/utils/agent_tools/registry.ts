@@ -13,6 +13,16 @@ import { queryKnowledgeBase, type KnowledgeBaseDeps } from './knowledge_base.js'
 import { generateImage, type GenerateImageDeps } from './generate_image.js'
 import { synthesizeAudioTool } from './voice.js'
 import { analyzeImage, type AnalyzeImageDeps } from './analyze_image.js'
+import { runShell } from './run_shell.js'
+import { hardwareBridge, type BridgeDeps } from './hardware_bridge.js'
+import {
+  discoverMcp,
+  loadMcpConfig,
+  mcpToolHandlers,
+  mcpToolSchemas,
+  type McpDiscovery,
+  type McpTool,
+} from './mcp_client.js'
 
 /** The four tools that need nothing but NOMAD's own containers (stages 1 and 2). */
 export const AGENT_TOOL_NAMES = [
@@ -25,7 +35,13 @@ export const AGENT_TOOL_NAMES = [
 /** Stage 3: tools that depend on something on this machine being there (ComfyUI, the voice service, a vision model). */
 export const MEDIA_TOOL_NAMES = ['generate_image', 'synthesize_audio', 'analyze_image'] as const
 
-export type AgentToolName = (typeof AGENT_TOOL_NAMES)[number] | (typeof MEDIA_TOOL_NAMES)[number]
+/** Stage 4: the shell sandbox (off unless ai.runShell is on) and the hardware bridge (when HARDWARE_BRIDGE=1). */
+export const SYSTEM_TOOL_NAMES = ['run_shell', 'hardware_bridge'] as const
+
+export type AgentToolName =
+  | (typeof AGENT_TOOL_NAMES)[number]
+  | (typeof MEDIA_TOOL_NAMES)[number]
+  | (typeof SYSTEM_TOOL_NAMES)[number]
 
 /** Ollama native `tools` field (OpenAI function schema). */
 export const AGENT_TOOL_SCHEMAS = [
@@ -175,6 +191,50 @@ export const AGENT_TOOL_SCHEMAS = [
       },
     },
   },
+  {
+    type: 'function',
+    function: {
+      name: 'run_shell',
+      description:
+        'Run a POSIX shell command in a throwaway sandbox container (Debian, Python 3, coreutils; no network, ' +
+        "read-only system, empty /work scratch folder, 30 s limit). It cannot see the user's files or this server. " +
+        'Every command is logged with a sha256 receipt.',
+      parameters: {
+        type: 'object',
+        properties: { command: { type: 'string', description: 'The shell command (sh -c).' } },
+        required: ['command'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'hardware_bridge',
+      description:
+        'Reach hardware on this network. action "detect" reports whether an MQTT broker and serial devices are ' +
+        'present; "serial_list" lists serial ports; "mqtt_subscribe" listens on a topic for a few seconds; ' +
+        '"mqtt_publish" sends a message (only to allowed topics). Call detect before claiming any device exists.',
+      parameters: {
+        type: 'object',
+        properties: {
+          action: {
+            type: 'string',
+            enum: ['detect', 'serial_list', 'mqtt_subscribe', 'mqtt_publish'],
+          },
+          topic: {
+            type: 'string',
+            description: 'MQTT topic (subscribe may use + and # wildcards).',
+          },
+          payload: { type: 'string', description: 'mqtt_publish: the message.' },
+          wait_ms: {
+            type: 'number',
+            description: 'mqtt_subscribe: how long to listen, up to 10000.',
+          },
+        },
+        required: ['action'],
+      },
+    },
+  },
 ]
 
 /** Stage 3: the schemas for exactly the tools offered in this chat. */
@@ -193,17 +253,22 @@ export type AgentToolDeps = {
   image?: Omit<GenerateImageDeps, 'signal'>
   speech?: { baseUrl?: string; save: (wav: Uint8Array) => Promise<{ url: string }> }
   vision?: Omit<AnalyzeImageDeps, 'signal'>
+  /** Stage 4: present only when the setting / env turns the tool on. */
+  shell?: { image?: string; receiptsDir?: string }
+  hardware?: BridgeDeps
 }
 
 /** The tool names a chat gets with these dependencies. */
 export function availableToolNames(
-  deps: Pick<AgentToolDeps, 'image' | 'speech' | 'vision'>
+  deps: Pick<AgentToolDeps, 'image' | 'speech' | 'vision' | 'shell' | 'hardware'>
 ): AgentToolName[] {
   return [
     ...AGENT_TOOL_NAMES,
     ...(deps.image ? (['generate_image'] as const) : []),
     ...(deps.speech ? (['synthesize_audio'] as const) : []),
     ...(deps.vision ? (['analyze_image'] as const) : []),
+    ...(deps.shell ? (['run_shell'] as const) : []),
+    ...(deps.hardware ? (['hardware_bridge'] as const) : []),
   ]
 }
 
@@ -245,6 +310,15 @@ export function buildAgentTools(deps: AgentToolDeps): Record<string, ToolHandler
     const vision = deps.vision
     tools.analyze_image = (args, ctx) => analyzeImage(args, { ...vision, signal: ctx.signal })
   }
+  if (deps.shell) {
+    const shell = deps.shell
+    tools.run_shell = (args, ctx) =>
+      runShell(String(args.command ?? ''), { docker: deps.docker, ...shell, signal: ctx.signal })
+  }
+  if (deps.hardware) {
+    const hw = deps.hardware
+    tools.hardware_bridge = (args) => hardwareBridge(args, hw)
+  }
   return tools
 }
 
@@ -256,6 +330,9 @@ export type PromptOptions = {
   visionModel?: string
   /** images attached to this message */
   uploads?: number
+  /** Stage 4: MCP tools offered in this chat, and configured servers that are down. */
+  mcpTools?: Pick<McpTool, 'server' | 'name' | 'qualified' | 'description'>[]
+  mcpDown?: Array<{ name: string; reason?: string }>
 }
 
 /**
@@ -282,8 +359,24 @@ export function agentSystemPrompt(now: Date = new Date(), opts: PromptOptions = 
       'synthesize_audio(text): reads text aloud with the local voice (Kokoro, or Piper), offline. A player appears under your answer by itself.',
     analyze_image: `analyze_image(image, question?): asks the local vision model (${opts.visionModel ?? 'vision model'}) about an image: "upload:1" for the first image attached to this message, or a generated image's /api/agent-media/ URL. Call it before saying anything about what an image shows.`,
   }
-  const have = tools.filter((t) => lines[t]).map((t, i) => `${i + 1}. ${lines[t]}`)
-  const notYet = ['clicking or filling in web pages', 'a shell', 'MCP', 'controlling hardware']
+  lines.run_shell =
+    "run_shell(command): runs a shell command in a throwaway sandbox container (no network, empty /work, 30 s). It cannot see the user's files or this server; each run gets a sha256 receipt you can quote."
+  lines.hardware_bridge =
+    'hardware_bridge(action, ...): MQTT and serial. Call action "detect" first; report exactly what it finds, including "nothing present".'
+  const mcpTools = opts.mcpTools ?? []
+  const notYet = ['clicking or filling in web pages']
+  if (!tools.includes('run_shell')) notYet.push('a shell')
+  if (!mcpTools.length) notYet.push('MCP tools')
+  if (!tools.includes('hardware_bridge')) notYet.push('controlling hardware')
+  const have = [
+    ...tools.filter((t) => lines[t]).map((t) => lines[t]),
+    ...mcpTools.map(
+      (t) => `${t.qualified}(...): from the MCP server "${t.server}": ${t.description || t.name}`
+    ),
+  ].map((l, i) => `${i + 1}. ${l}`)
+  const mcpDownLine = opts.mcpDown?.length
+    ? `MCP servers configured but not answering right now (their tools are not available): ${opts.mcpDown.map((d) => `${d.name}${d.reason ? ` (${d.reason})` : ''}`).join('; ')}.`
+    : ''
   if (!tools.includes('generate_image')) notYet.unshift('generating images')
   if (!tools.includes('synthesize_audio')) notYet.push('speaking aloud')
   let visionLine: string
@@ -307,6 +400,7 @@ export function agentSystemPrompt(now: Date = new Date(), opts: PromptOptions = 
     '',
     visionLine,
     'SPEECH INPUT: the user may dictate with the microphone button; their words arrive as ordinary text.',
+    ...(mcpDownLine ? [mcpDownLine] : []),
     '',
     '## NOT AVAILABLE',
     `${notYet.join(', ')}. If asked for one of these, say plainly it is not available here, then do the closest thing you can with the tools above.`,
@@ -317,4 +411,40 @@ export function agentSystemPrompt(now: Date = new Date(), opts: PromptOptions = 
     '- Never say you searched, opened a page, ran code, made an image or a sound, looked at an image, or used any tool unless a tool result for it is in this conversation. If a tool reports offline, busy or an error, say so plainly and do not invent what it would have returned.',
     '- Zero fluff: lead with the result.',
   ].join('\n')
+}
+
+/**
+ * Stage 4: the MCP tools for a chat. Discovery is cached for 60 s so a chat does not wait on every server each
+ * turn; a server that was down is retried after 15 s.
+ */
+let mcpCache: {
+  at: number
+  ttl: number
+  value: Promise<McpDiscovery & { configFound: boolean }>
+} | null = null
+export function mcpDiscovery(force = false): Promise<McpDiscovery & { configFound: boolean }> {
+  if (!force && mcpCache && Date.now() - mcpCache.at < mcpCache.ttl) return mcpCache.value
+  const value = (async () => {
+    const { config, problems, found } = await loadMcpConfig()
+    const d = await discoverMcp(config, { problems })
+    return { ...d, configFound: found }
+  })()
+  mcpCache = { at: Date.now(), ttl: 60_000, value }
+  value
+    .then((d) => {
+      if (mcpCache?.value === value && d.servers.some((x) => !x.available)) mcpCache.ttl = 15_000
+    })
+    .catch(() => (mcpCache = null))
+  return value
+}
+
+export async function agentMcpSetup() {
+  const { config } = await loadMcpConfig()
+  const d = await mcpDiscovery()
+  return {
+    tools: d.tools,
+    schemas: mcpToolSchemas(d.tools),
+    handlers: mcpToolHandlers(config, d.tools),
+    down: d.servers.filter((x) => !x.available).map((x) => ({ name: x.name, reason: x.reason })),
+  }
 }

@@ -400,3 +400,25 @@ Windows loopback and the firewall blocks WSL → host, so the relay is a reverse
 Windows, dials out to `127.0.0.1:18188` (the relay's back port, published on WSL loopback only and forwarded to Windows
 loopback by WSL), authenticates with a shared token, and pipes each request to ComfyUI on `127.0.0.1:8188`. The admin
 reaches ComfyUI as `http://fraymus_comfy_relay:8188` on the Docker network. Nothing listens on the LAN.
+
+## 18. Agent tools, stage 4: MCP client, sandboxed run_shell, hardware_bridge
+
+**MCP client.** Servers are read from NOMAD's own file, `/app/storage/mcp/servers.json` (`MCP_CONFIG`; example in
+`install/mcp/servers.example.json`), never from another program's MCP settings. Streamable HTTP only: a stdio server
+would run inside the admin container, which holds the Docker socket, so stdio entries are refused with a reason. Each
+server needs an `allow` list; only those tools are offered, named `mcp__<server>__<tool>`. Discovery is cached (60 s,
+15 s after a failure). A server that is down is named in the prompt as not answering and offers no tools; a call that
+fails returns "unavailable" and tells the model not to guess. `GET /api/agent/status` shows every server, why one is
+unavailable, and a read-only Fraymus-Mender probe (`MENDER_URL`, `available:false` when unset or not running).
+
+**run_shell** (off by default: Settings → Models → "Let the assistant run shell commands"). Each command runs in a
+fresh container from `RUN_SHELL_IMAGE` (a local image, never pulled): no network, read-only root, `/work` scratch
+tmpfs, 256 MB, 1 CPU, 64 processes, 32 MB file size, 30 s, all capabilities dropped, user nobody; output capped
+(8 KB / 3 KB). Never in nomad_admin, never on the host. Every command is appended to
+`storage/agent-shell/receipts.jsonl` with sha256 of command, stdout and stderr, chained by each receipt's own sha256;
+`GET /api/agent/shell-receipts` verifies the chain.
+
+**hardware_bridge** (`HARDWARE_BRIDGE=1`): `detect` does a real MQTT CONNECT/CONNACK against `MQTT_URL` and lists
+`/dev/ttyUSB*`, `/dev/ttyACM*` (plus `SERIAL_DEVICES`); `mqtt_subscribe` listens up to 10 s; `mqtt_publish` only under
+`MQTT_PUBLISH_PREFIXES` (default `nomad/`). Minimal MQTT 3.1.1 client, no new dependency. An optional Mosquitto
+broker (`--profile hardware`, Docker network only, no published port) is in the overlay and is not started by default.

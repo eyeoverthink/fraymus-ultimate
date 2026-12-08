@@ -34,6 +34,7 @@ import { runAgentLoop, type LoopMessage, type ToolEvent } from '../utils/agent_t
 import {
   agentSystemPrompt,
   agentToolSchemas,
+  agentMcpSetup,
   availableToolNames,
   buildAgentTools,
   type AgentToolDeps,
@@ -321,6 +322,8 @@ export default class OllamaController {
               vision: agentSetup?.vision,
               visionModel: agentSetup?.visionModel,
               uploads: normalizedImages.length,
+              mcpTools: agentSetup?.mcp?.tools,
+              mcpDown: agentSetup?.mcp?.down,
             }),
           },
           ...upstreamMessages.slice(at),
@@ -571,7 +574,8 @@ export default class OllamaController {
       knowledgeBase,
       ...setup.deps,
     })
-    const schemas = agentToolSchemas(setup.names)
+    Object.assign(tools, setup.mcp?.handlers ?? {})
+    const schemas = [...agentToolSchemas(setup.names), ...(setup.mcp?.schemas ?? [])]
     // Stage 2: every call is budgeted against the window: system prompts, tool calls, tool results and the tool
     // schemas themselves, counted with this model's calibrated token ratio (qwen3 runs ~2x the plain estimate).
     // Later rounds get a generation cap from what is actually left, not the first round's.
@@ -699,7 +703,23 @@ export default class OllamaController {
     images: NormalizedChatImage[],
     visionHelper: string | null
   ): Promise<AgentSetup> {
-    const deps: Pick<AgentToolDeps, 'image' | 'speech' | 'vision'> = {}
+    const deps: AgentSetup['deps'] = {}
+    // Stage 4: the shell sandbox only when the owner turned it on; the hardware bridge when the overlay enables it
+    if ((await KVStore.getValue('ai.runShell')) === true) {
+      deps.shell = { image: process.env.RUN_SHELL_IMAGE || undefined }
+    }
+    if (process.env.HARDWARE_BRIDGE === '1') {
+      const list = (v?: string) =>
+        (v ?? '')
+          .split(',')
+          .map((x) => x.trim())
+          .filter(Boolean)
+      deps.hardware = {
+        mqttUrl: process.env.MQTT_URL || undefined,
+        publishPrefixes: list(process.env.MQTT_PUBLISH_PREFIXES),
+        serialDevices: list(process.env.SERIAL_DEVICES),
+      }
+    }
     if (process.env.COMFY_URL) {
       deps.image = {
         baseUrl: process.env.COMFY_URL,
@@ -752,6 +772,7 @@ export default class OllamaController {
     return {
       names: availableToolNames(deps),
       deps,
+      mcp: await agentMcpSetup(),
       vision,
       visionModel: vision === 'helper' ? visionHelper! : undefined,
     }
@@ -1084,7 +1105,8 @@ export default class OllamaController {
 /** Stage 3: what one chat's tool loop gets. */
 type AgentSetup = {
   names: AgentToolName[]
-  deps: Pick<AgentToolDeps, 'image' | 'speech' | 'vision'>
+  deps: Pick<AgentToolDeps, 'image' | 'speech' | 'vision' | 'shell' | 'hardware'>
+  mcp?: Awaited<ReturnType<typeof agentMcpSetup>>
   vision: 'direct' | 'helper' | 'none'
   visionModel?: string
 }

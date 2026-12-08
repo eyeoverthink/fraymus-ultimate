@@ -18,6 +18,7 @@ export const SETTINGS_KEYS: KVStoreKey[] = [
     'ai.ollamaFlashAttention',
     'ai.autoThinking',
     'ai.agentTools',
+    'ai.runShell',
     'ai.tasksModel',
     'ai.contextWindow',
     'ai.keepAlive',

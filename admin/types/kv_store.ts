@@ -78,6 +78,7 @@ export const KV_STORE_SCHEMA = {
   'ai.autoThinking':            'boolean',
   // Fraymus Ultimate (agent tools): offer web_search and execute_python to models that can call tools (unset = on)
   'ai.agentTools':              'boolean',
+  'ai.runShell':                'boolean', // Fraymus Ultimate stage 4: shell sandbox tool, off unless set
   // Model used for ancillary AI work (chat titles, chat suggestions) instead of
   // whatever chat model the user last used. Unset/null keeps the previous
   // behaviour: titles use the chat model, suggestions use chat.lastModel.

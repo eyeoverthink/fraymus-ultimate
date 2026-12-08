@@ -16,7 +16,7 @@
 # checked after DNS and again after every redirect.
 services:
   admin:
-    image: fraymus-ultimate:agent-tools-stage3
+    image: fraymus-ultimate:agent-tools-stage4
     pull_policy: never
     environment:
       - SEARXNG_URL=http://fraymus_searxng:8080
@@ -28,6 +28,14 @@ services:
       - VOICE_URL=http://fraymus_voice:8080
       - AGENT_VISION_MODEL=qwen3-vl:8b
       - NOMAD_CONTEXT_OVERRIDES=qwen3:14b=16384
+      # stage 4: MCP servers come from /app/storage/mcp/servers.json (NOMAD's own file); run_shell is off unless the
+      # ai.runShell setting is on and runs in throwaway containers from this local image (never pulled);
+      # hardware_bridge reports MQTT (the opt-in broker below) and serial devices honestly
+      - MCP_CONFIG=/app/storage/mcp/servers.json
+      - RUN_SHELL_IMAGE=python:3-slim
+      - HARDWARE_BRIDGE=1
+      - MQTT_URL=mqtt://fraymus_mqtt:1883
+      - MQTT_PUBLISH_PREFIXES=nomad/
     volumes:
       # stage 3: NOMAD now TAKES the shared GPU lock (fraymus-video-studio's protocol), so this folder is writable;
       # NOMAD only ever creates and removes its own gpu.lock there
@@ -128,4 +136,29 @@ services:
     security_opt:
       - no-new-privileges:true
     mem_limit: 128m
+    pids_limit: 32
+
+  # stage 4, OPT-IN: a small MQTT broker for hardware_bridge, on the Docker network only (no published port).
+  # Not started by default. Once: sudo install -D -m 644 install/mqtt/mosquitto.conf /opt/project-nomad/mqtt/mosquitto.conf
+  # then: docker compose ... --profile hardware up -d mqtt
+  mqtt:
+    image: eclipse-mosquitto:2
+    profiles: ["hardware"]
+    container_name: fraymus_mqtt
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "2"
+    volumes:
+      # copied once from install/mqtt/mosquitto.conf (see above)
+      - /opt/project-nomad/mqtt/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+    user: "1883:1883"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 64m
     pids_limit: 32

@@ -19,6 +19,7 @@ import MapsController from '#controllers/maps_controller'
 import NomadMdController from '#controllers/nomad_md_controller'
 import OllamaController from '#controllers/ollama_controller'
 import AgentMediaController from '#controllers/agent_media_controller'
+import AgentStatusController from '#controllers/agent_status_controller'
 import OpenApiController from '#controllers/openapi_controller'
 import RagController from '#controllers/rag_controller'
 import SettingsController from '#controllers/settings_controller'
@@ -355,6 +356,9 @@ router.get('/api/openapi.json', [OpenApiController, 'spec'])
 
 // Fraymus Ultimate (agent tools, stage 3): generated images and spoken replies, and speech in/out for the chat page
 router.get('/api/agent-media/:name', [AgentMediaController, 'show'])
+// Fraymus Ultimate (agent tools, stage 4): read-only status of MCP servers, Mender, the shell sandbox, hardware
+router.get('/api/agent/status', [AgentStatusController, 'status'])
+router.get('/api/agent/shell-receipts', [AgentStatusController, 'shellReceipts'])
 router
   .group(() => {
     router.post('/tts', [AgentMediaController, 'tts'])

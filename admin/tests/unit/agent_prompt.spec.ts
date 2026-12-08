@@ -21,7 +21,7 @@ test('schemas, handlers and names agree; media tools are added only when their s
   assert.deepEqual([...MEDIA_TOOL_NAMES], ['generate_image', 'synthesize_audio', 'analyze_image'])
   assert.deepEqual(
     AGENT_TOOL_SCHEMAS.map((s) => s.function.name),
-    [...AGENT_TOOL_NAMES, ...MEDIA_TOOL_NAMES]
+    [...AGENT_TOOL_NAMES, ...MEDIA_TOOL_NAMES, 'run_shell', 'hardware_bridge']
   )
   assert.deepEqual(Object.keys(buildAgentTools({ docker: null })), [...AGENT_TOOL_NAMES])
   assert.deepEqual(availableToolNames({}), [...AGENT_TOOL_NAMES])
@@ -96,4 +96,35 @@ test('with media services the prompt offers exactly those tools', () => {
 test('the knowledge-base tool with no sources configured answers "no_results", never throws', async () => {
   const r = await buildAgentTools({ docker: null }).query_knowledge_base({ query: 'x' }, {})
   assert.equal(JSON.parse(r.content).status, 'no_results')
+})
+
+test('stage 4: shell, hardware and MCP tools are listed only when offered; down MCP servers are named', async () => {
+  const { SYSTEM_TOOL_NAMES } = await import('../../app/utils/agent_tools/registry.js')
+  assert.deepEqual([...SYSTEM_TOOL_NAMES], ['run_shell', 'hardware_bridge'])
+  const off = agentSystemPrompt(new Date())
+  const [, offRest] = off.split('## NOT AVAILABLE')
+  assert.match(offRest, /a shell/)
+  assert.match(offRest, /MCP tools/)
+  assert.match(offRest, /controlling hardware/)
+  const on = agentSystemPrompt(new Date(), {
+    tools: [...AGENT_TOOL_NAMES, 'run_shell', 'hardware_bridge'],
+    mcpTools: [
+      { server: 'mender', name: 'status', qualified: 'mcp__mender__status', description: 'status' },
+    ],
+    mcpDown: [{ name: 'other', reason: 'ECONNREFUSED' }],
+  })
+  const [have, rest] = on.split('## NOT AVAILABLE')
+  assert.match(have, /run_shell\(command\)/)
+  assert.match(have, /hardware_bridge\(action/)
+  assert.match(have, /mcp__mender__status/)
+  assert.match(have, /other \(ECONNREFUSED\)/)
+  assert.doesNotMatch(rest, /a shell|MCP tools|controlling hardware/)
+  assert.deepEqual(availableToolNames({ shell: {}, hardware: {} } as any).slice(-2), [
+    'run_shell',
+    'hardware_bridge',
+  ])
+  assert.deepEqual(
+    Object.keys(buildAgentTools({ docker: null, shell: {}, hardware: {} } as any)).slice(-2),
+    ['run_shell', 'hardware_bridge']
+  )
 })
