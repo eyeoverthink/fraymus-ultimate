@@ -140,7 +140,7 @@ export async function synthesizeAudioTool(
       engine: r.engine,
       voice: r.voice,
       seconds: r.seconds,
-      note: 'A player for this audio is shown to the user under your answer automatically.',
+      note: 'A player for this audio is shown to the user under your answer automatically: do not paste its URL or a link to it.',
     }),
     summary: `spoke ${r.seconds ? `${r.seconds.toFixed(1)} s` : 'audio'} (${r.engine})`,
     artifact: { kind: 'audio', url: saved.url, alt: text.slice(0, 80) },

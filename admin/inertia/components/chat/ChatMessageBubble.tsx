@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { speak } from '../../lib/voice'
+import { dedupeAgentMedia } from '../../lib/agent_media_md'
 import classNames from '~/lib/classNames'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
@@ -127,7 +128,7 @@ export default function ChatMessageBubble({ message, onContinue }: ChatMessageBu
                 ),
             }}
           >
-            {message.content}
+            {dedupeAgentMedia(message.content)}
           </ReactMarkdown>
         ) : (
           message.content
