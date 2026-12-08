@@ -80,7 +80,9 @@ export class DuetService {
           messages: [{ role: 'user', content: prompt }],
           think: false,
           thinkingCapable: true,
-          numCtx: 4096,
+          // same window as the loaded model: a different num_ctx makes Ollama reload it, and a reload waits behind
+          // every other client's requests on a shared Ollama (measured: >5 min queued vs 28 s)
+          numCtx: parseContextOverrides(process.env.NOMAD_CONTEXT_OVERRIDES)[model] ?? 8192,
           numPredict: 300,
           temperature: 0.2,
         } as any)
