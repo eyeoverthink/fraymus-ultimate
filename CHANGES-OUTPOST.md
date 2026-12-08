@@ -283,6 +283,17 @@ here, and each changed place in the code carries a comment starting with `Outpos
     tool use with no tool result. The self-description stops saying "cannot browse the internet" when web search
     is on.
   - **UI:** each tool call and result appears as a line in the reasoning panel, never in the saved answer.
+- **Measured (fraymus-home, 2026-12-08, qwen3:30b-a3b, thinking off):**
+  - "What is today's top news headline?" → 1 `web_search` call ("top news headlines today 2026-12-08"), 5
+    results, answer cited the result it used; 1 min 46 s end to end.
+  - "What is the 50th Fibonacci number?" → 1 `execute_python` call, exit 0, stdout `12586269025`, answer
+    12,586,269,025; 3 min 6 s, most of it the model writing ~2,800 tokens of reasoning before calling the tool.
+  - Sandbox, real Docker: no network (urlopen fails), `/etc` read-only, `/work` writable, uid/gid 65534, an
+    infinite loop killed at the timeout, 600 MB allocation killed (exit 137), no sandbox containers left behind.
+  - Offline: a SearXNG on an internal Docker network with no internet gives `offline`; a missing SearXNG gives
+    `unavailable`; neither breaks the chat.
+- **Unit tests:** 756 run, 743 pass, 13 fail; the same 13 fail on the previous image (they need a booted app or a
+  host path) and none of them is new.
 - **Install:** `install/searxng/setup_searxng.sh` (writes settings.yml with a locally generated secret_key, never
   printed or committed), `compose.agent-tools.yml` (admin image + the SearXNG service).
 - **Files:** `admin/app/utils/agent_tools/{agent_loop,web_search,python_sandbox,registry}.ts` (new),
