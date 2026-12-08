@@ -77,6 +77,8 @@ export type AgentLoopOptions = {
     maxPromptTokens: number
     estimate: (msgs: Array<{ role: string; content: string }>) => number
   }
+  /** Stage 5 (Duet): called after each finished tool round, so a background job can resume from there. */
+  onCheckpoint?: (messages: LoopMessage[], round: number) => Promise<void> | void
 }
 
 /** Ollama sends arguments as an object; some backends send a JSON string. Anything else becomes {}. */
@@ -219,5 +221,6 @@ export async function* runAgentLoop(opts: AgentLoopOptions): AsyncGenerator<Loop
         content: truncate(result.content, MAX_TOOL_RESULT_CHARS),
       })
     }
+    if (opts.onCheckpoint) await opts.onCheckpoint([...messages], round + 1)
   }
 }

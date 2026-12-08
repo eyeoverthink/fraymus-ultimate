@@ -422,3 +422,40 @@ tmpfs, 256 MB, 1 CPU, 64 processes, 32 MB file size, 30 s, all capabilities drop
 `/dev/ttyUSB*`, `/dev/ttyACM*` (plus `SERIAL_DEVICES`); `mqtt_subscribe` listens up to 10 s; `mqtt_publish` only under
 `MQTT_PUBLISH_PREFIXES` (default `nomad/`). Minimal MQTT 3.1.1 client, no new dependency. An optional Mosquitto
 broker (`--profile hardware`, Docker network only, no published port) is in the overlay and is not started by default.
+
+## 19. Duet (stage 5): a proactive thread, watchers, background jobs, approval gate
+
+**Off by default** (`duet.enabled`). Page `/duet`; a "Duet" badge with the unread count shows on every page once it is
+on (browser notifications when the browser allows them and a NOMAD tab is open). Everything runs on the local models;
+web search is offered to Duet only when `duet.allowWeb` is on and the machine is online.
+
+**Thread.** One ongoing conversation, separate from chats, kept in `/app/storage/duet/` (thread.jsonl, jobs.json,
+approvals.json, state.json; atomic writes). NOMAD posts into it first: watcher alerts, job progress, approval cards.
+Replies and voice (mic → Whisper, speak → Kokoro, from stage 3) on the page.
+
+**Watchers** (`duet.watch.kb|ollama|containers|searxng|mcp|mqtt`, each off until turned on; `duet.intervalMin`,
+default 5): knowledge-base upload folder (listed, never changed), Ollama models / reachability / a stale GPU lock,
+`nomad_*`/`fraymus_*` container state and health, saved SearXNG queries (`duet.savedQueries`, online + allowWeb only),
+MCP tools marked `"readOnly"` in servers.json, MQTT topics under `nomad/`. A watcher stores a snapshot; no change
+means no model call and no post. A change goes to the local model (under the GPU lock) which answers
+`{"notify":bool,"message":...}`; `duet.maxPostsPerHour` (default 6) and `duet.quietHours` ("22:00-07:00"; the change
+is kept and reported after) apply. The first run is a silent baseline. "Check now" per watcher on the page.
+
+**Background jobs.** Every thread message becomes a job run by the same agent loop as chat, one at a time; "run as a
+background job" posts each tool step. The GPU lock is held only while a model call streams, never while waiting for an
+approval. After each tool round the job's messages are checkpointed; after a restart running jobs continue from the
+last checkpoint ("resuming from step N").
+
+**Approval gate** (Duet only; normal chat is unchanged). High-stakes calls pause with an Approve / Deny card: run_shell,
+hardware_bridge mqtt_publish, MCP tools not listed in `readOnly`, anything named delete/remove/write/send/post/upload
+and unknown tools. Unanswered cards expire as denied (`duet.approvalTimeoutS`, default 600 s); cards open at a restart
+expire. Deciding needs a per-card nonce that only the page receives (never in thread text or the model's context);
+Duet has no tool that can reach the decide endpoint. Every decision (approved / denied / expired) is a sha256 receipt
+in the run_shell chain (`/app/storage/agent-shell/receipts.jsonl`, `GET /api/agent/shell-receipts` verifies it).
+
+**Phone notifications, opt-in.** `docker compose … --profile notify up -d ntfy` (binwiederhier/ntfy v2.38.4, loopback
+port 18090 only, in-memory) and set `duet.ntfyTopic`. For a phone, publish it on your tailnet yourself
+(`tailscale serve`); NOMAD does not.
+
+API: `GET /api/duet/summary|messages|watchers`, `POST /api/duet/messages {text, task}`, `POST /api/duet/read`,
+`POST /api/duet/approvals/:id {decision, nonce}`, `POST /api/duet/jobs/:id/cancel`, `POST /api/duet/watchers/run?name=`.

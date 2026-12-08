@@ -20,6 +20,7 @@ import NomadMdController from '#controllers/nomad_md_controller'
 import OllamaController from '#controllers/ollama_controller'
 import AgentMediaController from '#controllers/agent_media_controller'
 import AgentStatusController from '#controllers/agent_status_controller'
+import DuetController from '#controllers/duet_controller'
 import OpenApiController from '#controllers/openapi_controller'
 import RagController from '#controllers/rag_controller'
 import SettingsController from '#controllers/settings_controller'
@@ -95,6 +96,7 @@ transmit.registerRoutes()
 router.get('/', [HomeController, 'index'])
 router.get('/home', [HomeController, 'home'])
 router.on('/about').renderInertia('about')
+router.on('/duet').renderInertia('duet')
 router.get('/chat', [ChatsController, 'inertia'])
 router.get('/maps', [MapsController, 'index'])
 router.get('/supply-depot', [SupplyDepotController, 'index'])
@@ -358,6 +360,15 @@ router.get('/api/openapi.json', [OpenApiController, 'spec'])
 router.get('/api/agent-media/:name', [AgentMediaController, 'show'])
 // Fraymus Ultimate (agent tools, stage 4): read-only status of MCP servers, Mender, the shell sandbox, hardware
 router.get('/api/agent/status', [AgentStatusController, 'status'])
+// Fraymus Ultimate (stage 5): Duet
+router.get('/api/duet/summary', [DuetController, 'summary'])
+router.get('/api/duet/messages', [DuetController, 'messages'])
+router.post('/api/duet/messages', [DuetController, 'post'])
+router.post('/api/duet/read', [DuetController, 'read'])
+router.post('/api/duet/approvals/:id', [DuetController, 'decide'])
+router.post('/api/duet/jobs/:id/cancel', [DuetController, 'cancelJob'])
+router.get('/api/duet/watchers', [DuetController, 'watchers'])
+router.post('/api/duet/watchers/run', [DuetController, 'runWatcher'])
 router.get('/api/agent/shell-receipts', [AgentStatusController, 'shellReceipts'])
 router
   .group(() => {

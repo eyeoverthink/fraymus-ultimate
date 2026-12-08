@@ -79,6 +79,22 @@ export const KV_STORE_SCHEMA = {
   // Fraymus Ultimate (agent tools): offer web_search and execute_python to models that can call tools (unset = on)
   'ai.agentTools':              'boolean',
   'ai.runShell':                'boolean', // Fraymus Ultimate stage 4: shell sandbox tool, off unless set
+  // Fraymus Ultimate stage 5 (Duet): proactive thread, watchers, background jobs, approval gate. Off unless set.
+  'duet.enabled':                'boolean',
+  'duet.allowWeb':               'boolean',
+  'duet.watch.kb':               'boolean',
+  'duet.watch.ollama':           'boolean',
+  'duet.watch.containers':       'boolean',
+  'duet.watch.searxng':          'boolean',
+  'duet.watch.mcp':              'boolean',
+  'duet.watch.mqtt':             'boolean',
+  'duet.model':                  'string',
+  'duet.intervalMin':            'string',
+  'duet.quietHours':             'string',
+  'duet.maxPostsPerHour':        'string',
+  'duet.approvalTimeoutS':       'string',
+  'duet.savedQueries':           'string',
+  'duet.ntfyTopic':              'string',
   // Model used for ancillary AI work (chat titles, chat suggestions) instead of
   // whatever chat model the user last used. Unset/null keeps the previous
   // behaviour: titles use the chat model, suggestions use chat.lastModel.

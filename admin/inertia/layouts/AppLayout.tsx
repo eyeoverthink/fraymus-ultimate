@@ -2,6 +2,7 @@ import { useState } from 'react'
 import Footer from '~/components/Footer'
 import ChatButton from '~/components/chat/ChatButton'
 import ChatModal from '~/components/chat/ChatModal'
+import DuetBadge from '~/components/duet/DuetBadge'
 import useServiceInstalledStatus from '~/hooks/useServiceInstalledStatus'
 import { SERVICE_NAMES } from '../../constants/service_names'
 import { Link, router } from '@inertiajs/react'
@@ -25,6 +26,7 @@ export default function AppLayout({
 
   return (
     <div className="min-h-screen flex flex-col">
+      <DuetBadge />
       {
         window.location.pathname !== '/home' && (
           <Link

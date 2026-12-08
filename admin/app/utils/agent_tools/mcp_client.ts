@@ -24,6 +24,8 @@ const MAX_TOOLS_PER_SERVER = 24
 export type McpServerConfig = {
   url: string
   allow: string[]
+  /** Stage 5 (Duet): allowed tools that only read. Duet runs these without asking; every other MCP tool needs approval. */
+  readOnly?: string[]
   enabled?: boolean
   timeoutMs?: number
   headers?: Record<string, string>
@@ -100,6 +102,9 @@ export function parseMcpConfig(raw: unknown): { config: McpConfig; problems: str
     servers[name] = {
       url: url.toString(),
       allow,
+      readOnly: Array.isArray(v?.readOnly)
+        ? v.readOnly.filter((t: unknown) => typeof t === 'string' && allow.includes(t))
+        : [],
       timeoutMs: Math.min(60_000, Math.max(500, Number(v?.timeoutMs) || 8000)),
       headers: v?.headers && typeof v.headers === 'object' ? v.headers : undefined,
       description: typeof v?.description === 'string' ? v.description.slice(0, 200) : undefined,

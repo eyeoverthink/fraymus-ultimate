@@ -4,6 +4,7 @@
       "description": "Fraymus-Mender sidecar (read-only status). Loopback-only on its own machine; reachable from NOMAD only through an HTTP bridge.",
       "url": "http://127.0.0.1:8816/mcp",
       "allow": ["status"],
+      "readOnly": ["status"],
       "timeoutMs": 3000
     }
   }

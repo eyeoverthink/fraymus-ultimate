@@ -16,7 +16,7 @@
 # checked after DNS and again after every redirect.
 services:
   admin:
-    image: fraymus-ultimate:agent-tools-stage4
+    image: fraymus-ultimate:agent-tools-stage5
     pull_policy: never
     environment:
       - SEARXNG_URL=http://fraymus_searxng:8080
@@ -36,6 +36,9 @@ services:
       - HARDWARE_BRIDGE=1
       - MQTT_URL=mqtt://fraymus_mqtt:1883
       - MQTT_PUBLISH_PREFIXES=nomad/
+      # stage 5: Duet (off unless the duet.enabled setting is on). Phone notifications go to the opt-in ntfy below,
+      # only when a topic is set in Duet settings; nothing is sent anywhere else.
+      - NTFY_URL=http://fraymus_ntfy:8080
     volumes:
       # stage 3: NOMAD now TAKES the shared GPU lock (fraymus-video-studio's protocol), so this folder is writable;
       # NOMAD only ever creates and removes its own gpu.lock there
@@ -155,6 +158,34 @@ services:
       # copied once from install/mqtt/mosquitto.conf (see above)
       - /opt/project-nomad/mqtt/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
     user: "1883:1883"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 64m
+    pids_limit: 32
+
+  # stage 5, OPT-IN: ntfy for Duet phone notifications. Not started by default. Published on loopback only; to reach it
+  # from a phone, expose it on the tailnet yourself (e.g. `tailscale serve` on the host). Messages are kept in memory.
+  # docker compose ... --profile notify up -d ntfy
+  ntfy:
+    image: binwiederhier/ntfy:v2.38.4@sha256:921f9adcb8687d2e72904519b572f7dafdcba51fc37984d0df5466c88ec15559
+    profiles: ["notify"]
+    container_name: fraymus_ntfy
+    command: serve
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "2"
+    environment:
+      - NTFY_LISTEN_HTTP=:8080
+      - NTFY_BEHIND_PROXY=false
+    ports:
+      - "127.0.0.1:18090:8080"
+    user: "65534:65534"
     read_only: true
     cap_drop:
       - ALL
