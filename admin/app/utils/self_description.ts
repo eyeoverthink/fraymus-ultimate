@@ -90,7 +90,15 @@ export function describeSelf(f: SelfFacts): string {
   }
   const tools = f.tools ?? []
   if (tools.includes('web_search'))
-    can.push('Search the live web (web_search, through the local search engine) when this machine is online.')
+    can.push(
+      'Search the live web (web_search, through the local search engine) when this machine is online.'
+    )
+  if (tools.includes('browse_url'))
+    can.push('Open and read public web pages (browse_url) when this machine is online.')
+  if (tools.includes('query_knowledge_base'))
+    can.push(
+      'Search the offline library and knowledge base on request (query_knowledge_base), with sources.'
+    )
   if (tools.includes('execute_python'))
     can.push('Run Python code in a sandbox (execute_python) to calculate and check results.')
   can.push(
@@ -104,7 +112,7 @@ export function describeSelf(f: SelfFacts): string {
     for (const a of f.apps) lines.push(`- ${a.name}${a.description ? `: ${a.description}` : ''}`)
   }
   const cannot = tools.includes('web_search')
-    ? 'What it cannot do yet: open full web pages, generate images or speech, run shell commands, control hardware, make phone calls or send messages, or remember other conversations.'
+    ? `What it cannot do yet: ${tools.includes('browse_url') ? 'click or fill in web pages' : 'open full web pages'}, generate images or speech, run shell commands, control hardware, make phone calls or send messages, or remember other conversations.`
     : 'What it cannot do: browse the internet, make phone calls or send messages, or remember other conversations.'
   lines.push(
     cannot +

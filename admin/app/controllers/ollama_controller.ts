@@ -38,6 +38,12 @@ import {
   buildAgentTools,
 } from '../utils/agent_tools/registry.js'
 import type { SandboxDocker } from '../utils/agent_tools/python_sandbox.js'
+import type { KbChunk, KnowledgeBaseDeps } from '../utils/agent_tools/knowledge_base.js'
+import { LibrarySearchService } from '#services/library_search_service'
+import { defaultResponseReserve } from '../utils/context_budget.js'
+import { estimateMessagesTokens } from '../utils/token_estimate.js'
+import { resolveMinFinalScore } from '../utils/rag_relevance.js'
+import { RAG_DEFAULT_SCORE_THRESHOLD, RAG_DEFAULT_TOP_K } from '../../constants/ollama.js'
 import { rm } from 'node:fs/promises'
 import {
   attachImagesToLatestUserMessage,
@@ -58,7 +64,7 @@ export default class OllamaController {
     private ragPipelineService: RagPipelineService,
     private ragService: RagService,
     private tokenCalibration: TokenCalibrationService
-  ) { }
+  ) {}
 
   async availableModels({ request }: HttpContext) {
     const reqData = await request.validateUsing(getAvailableModelsSchema)
@@ -100,13 +106,17 @@ export default class OllamaController {
       const rawPayload = request.input('payload')
       if (typeof rawPayload !== 'string') {
         await cleanupUploadedImages()
-        return response.status(422).send({ message: 'Multipart chat requests require a JSON payload.' })
+        return response
+          .status(422)
+          .send({ message: 'Multipart chat requests require a JSON payload.' })
       }
       try {
         multipartPayload = JSON.parse(rawPayload)
       } catch {
         await cleanupUploadedImages()
-        return response.status(422).send({ message: 'The multipart chat payload is not valid JSON.' })
+        return response
+          .status(422)
+          .send({ message: 'The multipart chat payload is not valid JSON.' })
       }
     }
     // A multipart chat carries the collection inside the JSON payload rather than
@@ -206,10 +216,16 @@ export default class OllamaController {
         collection: collectionFilter ?? undefined,
         // Fraymus Ultimate: a request to make or calculate something ("a poem about my cat", "17 times 23") gets no
         // document search either. Measured: both were given unquoted knowledge-base pages as "consulted" sources
-        skipRetrieval: !ragEnabled || !wantsLibraryLookup(askedQuestion) || aboutSelf,
+        // Fraymus Ultimate (agent tools, stage 2): with tools on, the model searches the knowledge base and the library
+        // itself (query_knowledge_base) when it wants to; nothing is injected up front. Tools off: as before.
+        skipRetrieval:
+          toolsEnabled || !ragEnabled || !wantsLibraryLookup(askedQuestion) || aboutSelf,
         // Outpost: never wait long for document search, and answer from the offline library when it finds nothing
         searchTimeoutMs: 8000,
-        libraryFallback: !aboutSelf && ((await KVStore.getValue('library.groundAnswers')) ?? true),
+        libraryFallback:
+          !toolsEnabled &&
+          !aboutSelf &&
+          ((await KVStore.getValue('library.groundAnswers')) ?? true),
         // Fraymus Ultimate: "what can you do?" is answered from what this install has, not from the model's idea of itself
         selfDescription: aboutSelf
           ? await new SelfDescriptionService()
@@ -226,6 +242,8 @@ export default class OllamaController {
       // answer as "Sources". Empty whenever retrieval was skipped or declined,
       // which is the honest result: no context, no citations.
       const sources = buildCitations(trace.injected)
+      // Fraymus Ultimate (agent tools): passages the model fetches with query_knowledge_base during this chat
+      const toolChunks: KbChunk[] = []
       // Keeping the model resident is what makes the KV cache worth building:
       // Ollama's default evicts after 5 minutes, which is well inside the time a
       // user spends reading an answer and typing the next question.
@@ -241,10 +259,13 @@ export default class OllamaController {
       const thinkingCapability = modelInfo.hasThinking
       let thinkingEnabled = false
       if (thinkingCapability) {
-        thinkingEnabled = reqData.think ?? ((await KVStore.getValue('ai.autoThinking')) ?? false)
+        thinkingEnabled = reqData.think ?? (await KVStore.getValue('ai.autoThinking')) ?? false
       }
-      const think: boolean | 'medium' =
-        thinkingEnabled ? (reqData.model.startsWith('gpt-oss') ? 'medium' : true) : false
+      const think: boolean | 'medium' = thinkingEnabled
+        ? reqData.model.startsWith('gpt-oss')
+          ? 'medium'
+          : true
+        : false
 
       // Sampler settings for this turn. Chat used to send none of these and
       // inherit the backend's defaults, which on a heavily quantized small model
@@ -285,7 +306,9 @@ export default class OllamaController {
       }
 
       if (reqData.stream) {
-        logger.debug(`[OllamaController] Initiating streaming response for model: "${reqData.model}" with think: ${think}`)
+        logger.debug(
+          `[OllamaController] Initiating streaming response for model: "${reqData.model}" with think: ${think}`
+        )
         // Headers already flushed above.
         // Abort the upstream generation if the client disconnects — otherwise an abandoned
         // request keeps decoding server-side and, with Ollama's default OLLAMA_NUM_PARALLEL=1,
@@ -308,7 +331,10 @@ export default class OllamaController {
             signal: abortController.signal,
           }
           const stream: AsyncIterable<NomadChatStreamChunk | ToolEvent> = toolsEnabled
-            ? this._agentStream(streamRequest)
+            ? this._agentStream(
+                streamRequest,
+                await this._kbDeps(ragEnabled, collectionFilter, toolChunks)
+              )
             : await this.ollamaService.chatStream(streamRequest)
           for await (const item of stream) {
             // Fraymus Ultimate (agent tools): tool activity goes to the client as its own event, never into the answer
@@ -331,7 +357,9 @@ export default class OllamaController {
           }
         } catch (err) {
           if (abortController.signal.aborted) {
-            logger.debug('[OllamaController] Client disconnected; aborted upstream Ollama generation')
+            logger.debug(
+              '[OllamaController] Client disconnected; aborted upstream Ollama generation'
+            )
             return
           }
           unknownVisionUpstreamRejected =
@@ -344,7 +372,14 @@ export default class OllamaController {
         // Trailing citation event, written before end(). It carries no `message`
         // key, which is how the client tells it apart from Ollama's own chunks.
         // Fraymus Ultimate: mark which sources the answer really quotes, with the sentence it matched
-        const checkedSources = groundSources(fullContent, askedQuestion, trace.injected, sources)
+        // Fraymus Ultimate (agent tools): passages the model fetched with query_knowledge_base count as sources too
+        const injected = [...trace.injected, ...toolChunks]
+        const checkedSources = groundSources(
+          fullContent,
+          askedQuestion,
+          injected,
+          toolChunks.length ? buildCitations(injected) : sources
+        )
         if (checkedSources.length > 0) {
           response.response.write(`data: ${JSON.stringify({ sources: checkedSources })}
 
@@ -357,9 +392,13 @@ export default class OllamaController {
           await this.chatService.addMessage(sessionId, 'assistant', fullContent, checkedSources)
           const messageCount = await this.chatService.getMessageCount(sessionId)
           if (messageCount <= 2 && userContent) {
-            this.chatService.generateTitle(sessionId, userContent, fullContent, reqData.model).catch((err) => {
-              logger.error(`[OllamaController] Title generation failed: ${err instanceof Error ? err.message : err}`)
-            })
+            this.chatService
+              .generateTitle(sessionId, userContent, fullContent, reqData.model)
+              .catch((err) => {
+                logger.error(
+                  `[OllamaController] Title generation failed: ${err instanceof Error ? err.message : err}`
+                )
+              })
           }
         }
         return
@@ -369,7 +408,21 @@ export default class OllamaController {
       let result
       try {
         if (toolsEnabled) {
-          result = await this._agentComplete({
+          result = await this._agentComplete(
+            await this._kbDeps(ragEnabled, collectionFilter, toolChunks),
+            {
+              ...ollamaRequest,
+              messages: upstreamMessages,
+              think,
+              thinkingCapable: thinkingCapability,
+              numCtx,
+              numPredict,
+              keepAlive,
+              sampler,
+            }
+          )
+        } else
+          result = await this.ollamaService.chat({
             ...ollamaRequest,
             messages: upstreamMessages,
             think,
@@ -379,16 +432,6 @@ export default class OllamaController {
             keepAlive,
             sampler,
           })
-        } else result = await this.ollamaService.chat({
-          ...ollamaRequest,
-          messages: upstreamMessages,
-          think,
-          thinkingCapable: thinkingCapability,
-          numCtx,
-          numPredict,
-          keepAlive,
-        sampler,
-        })
       } catch (err) {
         // A backend that never advertised vision support rejecting a request that
         // carried images is the signal that it cannot see them. Recorded here and
@@ -404,14 +447,29 @@ export default class OllamaController {
         this._logLengthStop(reqData.model, numCtx, numPredict, result.usage?.completionTokens)
       }
 
-      const checkedSources = groundSources(result?.message?.content ?? '', askedQuestion, trace.injected, sources)
+      const injectedAll = [...trace.injected, ...toolChunks]
+      const checkedSources = groundSources(
+        result?.message?.content ?? '',
+        askedQuestion,
+        injectedAll,
+        toolChunks.length ? buildCitations(injectedAll) : sources
+      )
       if (sessionId && result?.message?.content) {
-        await this.chatService.addMessage(sessionId, 'assistant', result.message.content, checkedSources)
+        await this.chatService.addMessage(
+          sessionId,
+          'assistant',
+          result.message.content,
+          checkedSources
+        )
         const messageCount = await this.chatService.getMessageCount(sessionId)
         if (messageCount <= 2 && userContent) {
-          this.chatService.generateTitle(sessionId, userContent, result.message.content, reqData.model).catch((err) => {
-            logger.error(`[OllamaController] Title generation failed: ${err instanceof Error ? err.message : err}`)
-          })
+          this.chatService
+            .generateTitle(sessionId, userContent, result.message.content, reqData.model)
+            .catch((err) => {
+              logger.error(
+                `[OllamaController] Title generation failed: ${err instanceof Error ? err.message : err}`
+              )
+            })
         }
       }
 
@@ -429,13 +487,12 @@ export default class OllamaController {
         return response.status(503).send({ message: error.message })
       }
       if (reqData.stream) {
-        const streamError =
-          unknownVisionUpstreamRejected
-            ? {
-                error: true,
-                message: unknownVisionCompatibilityMessage(reqData.model),
-              }
-            : { error: true }
+        const streamError = unknownVisionUpstreamRejected
+          ? {
+              error: true,
+              message: unknownVisionCompatibilityMessage(reqData.model),
+            }
+          : { error: true }
         response.response.write(`data: ${JSON.stringify(streamError)}\n\n`)
         response.response.end()
         return
@@ -454,34 +511,112 @@ export default class OllamaController {
    * with the tool schemas added; see app/utils/agent_tools/agent_loop.ts.
    */
   private _agentStream(
-    request: Parameters<OllamaService['chatStream']>[0]
+    request: Parameters<OllamaService['chatStream']>[0],
+    knowledgeBase: KnowledgeBaseDeps
   ): AsyncIterable<NomadChatStreamChunk | ToolEvent> {
     const tools = buildAgentTools({
       searxngUrl: process.env.SEARXNG_URL,
+      browseUrl: process.env.BROWSE_URL,
       sandboxImage: process.env.PYTHON_SANDBOX_IMAGE,
       docker: (this.dockerService.docker as unknown as SandboxDocker) ?? null,
+      knowledgeBase,
     })
+    // Stage 2: every call is budgeted against the window, system prompts and tool results included. Later rounds
+    // get a generation cap from what is left, not the first round's (which assumed no tool results).
+    const estimate = (msgs: Array<{ role: string; content: string }>) =>
+      Math.ceil(estimateMessagesTokens(msgs) * 1.1)
+    const numCtx = request.numCtx
+    const reserve = numCtx ? defaultResponseReserve(numCtx) : 0
     return runAgentLoop({
       messages: request.messages as unknown as LoopMessage[],
       tools,
       signal: request.signal,
-      callModel: (messages, withTools) =>
-        this.ollamaService.chatStream({
+      ...(numCtx ? { budget: { maxPromptTokens: numCtx - reserve, estimate } } : {}),
+      callModel: (messages, withTools) => {
+        const hasToolResults = messages.some((m) => m.role === 'tool')
+        const numPredict =
+          numCtx && hasToolResults
+            ? Math.max(
+                reserve,
+                numCtx -
+                  estimate(
+                    messages.map((m) => ({
+                      role: m.role,
+                      content:
+                        typeof m.content === 'string' ? m.content : JSON.stringify(m.content),
+                    }))
+                  ) -
+                  256
+              )
+            : request.numPredict
+        return this.ollamaService.chatStream({
           ...request,
+          numPredict,
           messages: messages as any,
           ...(withTools ? { tools: AGENT_TOOL_SCHEMAS } : {}),
-        }),
+        })
+      },
     }) as AsyncIterable<NomadChatStreamChunk | ToolEvent>
   }
 
+  /**
+   * Fraymus Ultimate (agent tools, stage 2): what query_knowledge_base searches. The knowledge base only when
+   * rag.enabled is on, the library only when library.groundAnswers is on; passages found go into `sink` so the
+   * answer's Sources list shows them.
+   */
+  private async _kbDeps(
+    ragEnabled: boolean,
+    collection: string | null,
+    sink: KbChunk[]
+  ): Promise<KnowledgeBaseDeps> {
+    const libraryOn = ((await KVStore.getValue('library.groundAnswers')) ?? true) !== false
+    const library = new LibrarySearchService()
+    return {
+      timeoutMs: 10_000,
+      onSources: (chunks) => sink.push(...chunks),
+      searchDocuments: ragEnabled
+        ? async (q) => {
+            // load the search model first (bounded), so the time limit measures the search, as the pipeline does
+            const warm = (this.ragService as { warmEmbeddingModel?: () => Promise<void> })
+              .warmEmbeddingModel
+            if (warm) {
+              let t: NodeJS.Timeout | undefined
+              await Promise.race([
+                warm.call(this.ragService).catch(() => undefined),
+                new Promise<void>((resolve) => {
+                  t = setTimeout(resolve, 15_000)
+                }),
+              ])
+              clearTimeout(t)
+            }
+            return this.ragService.searchSimilarDocuments(
+              q,
+              RAG_DEFAULT_TOP_K,
+              RAG_DEFAULT_SCORE_THRESHOLD,
+              collection ?? undefined,
+              undefined,
+              await resolveMinFinalScore()
+            )
+          }
+        : undefined,
+      libraryPage: libraryOn ? (q) => library.ground(q) : undefined,
+      libraryTitles: libraryOn
+        ? async (q) => (await library.search(q, 5)).map((h) => h.title)
+        : undefined,
+    }
+  }
+
   /** Fraymus Ultimate (agent tools): the non-streaming chat, collected from the same loop. */
-  private async _agentComplete(request: Parameters<OllamaService['chatStream']>[0]) {
+  private async _agentComplete(
+    knowledgeBase: KnowledgeBaseDeps,
+    request: Parameters<OllamaService['chatStream']>[0]
+  ) {
     let content = ''
     let thinking = ''
     let usage: NomadChatUsage | undefined
     let doneReason: string | undefined
     const tools: ToolEvent['toolEvent'][] = []
-    for await (const item of this._agentStream(request)) {
+    for await (const item of this._agentStream(request, knowledgeBase)) {
       if ('toolEvent' in item) {
         tools.push(item.toolEvent)
         continue
@@ -568,7 +703,9 @@ export default class OllamaController {
 
     const ollamaService = await Service.query().where('service_name', SERVICE_NAMES.OLLAMA).first()
     if (!ollamaService) {
-      return response.status(404).send({ success: false, message: 'Ollama service record not found.' })
+      return response
+        .status(404)
+        .send({ success: false, message: 'Ollama service record not found.' })
     }
 
     // Clear path: null or empty URL removes remote config. If a local nomad_ollama container
@@ -618,10 +755,16 @@ export default class OllamaController {
     // Outpost: the knowledge base's vectors were made by one embedding model. A server with a different build of it
     // searches nonsense with no error anywhere, so switching to one needs an explicit yes (upstream #1700).
     const hostAi = new HostAiService()
-    const embedder = await hostAi.embedderStatus(remoteUrl.trim().replace(/\/+$/, '')).catch(() => null)
+    const embedder = await hostAi
+      .embedderStatus(remoteUrl.trim().replace(/\/+$/, ''))
+      .catch(() => null)
     const embedderAdvice = embedder ? describeEmbedder(embedder, EMBEDDING_MODEL_NAME) : null
     if (embedder?.status === 'different' && request.input('acceptEmbedderChange', false) !== true) {
-      return response.status(409).send({ success: false, embedder, message: `${embedderAdvice} Not switched; confirm to switch anyway.` })
+      return response.status(409).send({
+        success: false,
+        embedder,
+        message: `${embedderAdvice} Not switched; confirm to switch anyway.`,
+      })
     }
 
     // Save remote URL and mark service as installed
@@ -651,7 +794,9 @@ export default class OllamaController {
 
     return {
       success: true,
-      message: embedderAdvice ? `Remote Ollama configured. ${embedderAdvice}` : 'Remote Ollama configured.',
+      message: embedderAdvice
+        ? `Remote Ollama configured. ${embedderAdvice}`
+        : 'Remote Ollama configured.',
       // Outpost: lets the page offer the offline copy when the server lacks the search model
       embedder,
     }
@@ -664,27 +809,34 @@ export default class OllamaController {
 
   /** Outpost: copy NOMAD's search model to an AI server, offline (from NOMAD's own model store). */
   async copyEmbedder({ request, response }: HttpContext) {
-    const url: string = String(request.input('url', '') || (await KVStore.getValue('ai.remoteOllamaUrl')) || '').trim()
-    if (!url) return response.status(400).send({ success: false, message: 'No AI server given or configured.' })
+    const url: string = String(
+      request.input('url', '') || (await KVStore.getValue('ai.remoteOllamaUrl')) || ''
+    ).trim()
+    if (!url)
+      return response
+        .status(400)
+        .send({ success: false, message: 'No AI server given or configured.' })
     try {
       assertNotCloudMetadataUrl(url)
     } catch (err) {
-      return response.status(400).send({ success: false, message: err instanceof Error ? err.message : 'Invalid URL.' })
+      return response
+        .status(400)
+        .send({ success: false, message: err instanceof Error ? err.message : 'Invalid URL.' })
     }
     try {
       const r = await new HostAiService().copyEmbedder(url)
       return { success: r.copied, ...r }
     } catch (err) {
-      return response.status(502).send({ success: false, message: err instanceof Error ? err.message : 'Copy failed.' })
+      return response
+        .status(502)
+        .send({ success: false, message: err instanceof Error ? err.message : 'Copy failed.' })
     }
   }
 
   private async _stopLocalOllamaContainer(): Promise<void> {
     try {
       const containers = await this.dockerService.docker.listContainers({ all: true })
-      const ollamaContainer = containers.find((c) =>
-        c.Names.includes(`/${SERVICE_NAMES.OLLAMA}`)
-      )
+      const ollamaContainer = containers.find((c) => c.Names.includes(`/${SERVICE_NAMES.OLLAMA}`))
       if (!ollamaContainer || ollamaContainer.State !== 'running') {
         return
       }
@@ -702,9 +854,7 @@ export default class OllamaController {
   private async _startLocalOllamaContainerIfExists(): Promise<boolean> {
     try {
       const containers = await this.dockerService.docker.listContainers({ all: true })
-      const ollamaContainer = containers.find((c) =>
-        c.Names.includes(`/${SERVICE_NAMES.OLLAMA}`)
-      )
+      const ollamaContainer = containers.find((c) => c.Names.includes(`/${SERVICE_NAMES.OLLAMA}`))
       if (!ollamaContainer) {
         return false
       }
@@ -746,5 +896,4 @@ export default class OllamaController {
     )
     return models.map((m, i) => ({ ...m, ...capabilities[i] }))
   }
-
 }

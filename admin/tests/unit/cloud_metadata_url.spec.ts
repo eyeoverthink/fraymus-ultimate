@@ -42,7 +42,7 @@ test('blocks non-http(s) schemes', () => {
 
 test('allows LAN / loopback / RFC1918 hosts (intentional for remote-ollama use case)', () => {
   expectAllowed('http://127.0.0.1:11434/')
-  expectAllowed('http://192.168.1.10:11434/')
+  expectAllowed('http://192.168.250.10:11434/')
   expectAllowed('http://10.0.0.5:11434/')
   expectAllowed('http://[::1]:11434/')
 })

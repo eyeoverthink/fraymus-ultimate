@@ -28,14 +28,14 @@ test('returns the top results as JSON with urls, and asks SearXNG for JSON', asy
     `${DEFAULT_SEARXNG_URL}/search?q=top%20news%20today&format=json&safesearch=1`
   )
   const body = JSON.parse(r.content)
-  assert.equal(body.results.length, 5)
+  assert.equal(body.results.length, 6, 'stage 2: six results')
   assert.deepEqual(body.results[0], {
     title: 'T0',
     url: 'https://example.org/0',
     snippet: 'snippet 0',
   })
   assert.equal(body.retrieved_at, '2026-12-08T14:00:00.000Z')
-  assert.equal(r.summary, '5 results')
+  assert.equal(r.summary, '6 results')
 })
 
 test('no internet: every engine unresponsive is reported as offline, not as "no results"', async () => {
@@ -84,10 +84,52 @@ test('a slow SearXNG is cut off by the timeout', async () => {
 })
 
 test('empty query and genuinely empty results', async () => {
-  assert.equal((await webSearch('  ', { fetchImpl: fakeFetch({}) })).ok, false)
+  const blank = await webSearch('  ', { fetchImpl: fakeFetch({}) })
+  assert.equal(blank.ok, false)
   const none = await webSearch('zzqx', {
     fetchImpl: fakeFetch({ results: [], unresponsive_engines: [] }),
   })
   assert.equal(none.status, 'no_results')
   assert.equal(none.ok, true)
+})
+
+test('stage 2: longer snippets, six results, duplicates and non-web URLs dropped, multi-engine hits marked', async () => {
+  const results = [
+    {
+      title: 'A',
+      url: 'https://a.example/x/',
+      content: 'z'.repeat(800),
+      engines: ['google', 'bing'],
+    },
+    { title: 'A again', url: 'http://a.example/x', content: 'dup' },
+    { title: 'Bad', url: 'javascript:alert(1)', content: '' },
+    ...Array.from({ length: 8 }, (_, i) => ({
+      title: `T${i}`,
+      url: `https://e.example/${i}`,
+      content: 's',
+    })),
+  ]
+  const r = await webSearch('q', { fetchImpl: fakeFetch({ results }) })
+  const body = JSON.parse(r.content)
+  assert.equal(body.results.length, 6)
+  assert.equal(body.results[0].engines, 2)
+  assert.ok(body.results[0].snippet.length > 450 && body.results[0].snippet.length < 560)
+  assert.ok(!body.results.some((x: any) => x.title === 'A again' || x.title === 'Bad'))
+  assert.match(body.note, /browse_url/)
+})
+
+test('stage 2: category and time range reach SearXNG only when they are known values', async () => {
+  const seen: string[] = []
+  await webSearch('q', {
+    fetchImpl: fakeFetch({ results: [] }, 200, seen),
+    category: 'news',
+    timeRange: 'day',
+  })
+  await webSearch('q', {
+    fetchImpl: fakeFetch({ results: [] }, 200, seen),
+    category: 'evil&x=1',
+    timeRange: 'forever',
+  })
+  assert.match(seen[0], /&categories=news&time_range=day$/)
+  assert.match(seen[1], /safesearch=1$/)
 })

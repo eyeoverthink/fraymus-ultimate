@@ -10,6 +10,8 @@
  * `toolEvent` records the client shows as activity.
  */
 
+import { fitToBudget } from './context_budget.js'
+
 export const MAX_TOOL_ROUNDS = 6
 /** A tool result longer than this is cut, so six rounds of results cannot crowd the question out of the window. */
 export const MAX_TOOL_RESULT_CHARS = 4000
@@ -50,7 +52,7 @@ export type ToolHandler = (
 
 export type ToolEvent = {
   toolEvent: {
-    phase: 'call' | 'result'
+    phase: 'call' | 'result' | 'note'
     round: number
     name: string
     summary: string
@@ -65,6 +67,11 @@ export type AgentLoopOptions = {
   tools: Record<string, ToolHandler>
   maxToolRounds?: number
   signal?: AbortSignal
+  /** Stage 2: keep every model call inside the context window (system prompts and tool results counted). */
+  budget?: {
+    maxPromptTokens: number
+    estimate: (msgs: Array<{ role: string; content: string }>) => number
+  }
 }
 
 /** Ollama sends arguments as an object; some backends send a JSON string. Anything else becomes {}. */
@@ -123,11 +130,26 @@ async function runTool(
 
 export async function* runAgentLoop(opts: AgentLoopOptions): AsyncGenerator<LoopChunk | ToolEvent> {
   const maxToolRounds = opts.maxToolRounds ?? MAX_TOOL_ROUNDS
-  const messages = [...opts.messages]
+  let messages = [...opts.messages]
 
   for (let round = 0; round <= maxToolRounds; round++) {
     if (opts.signal?.aborted) return
     const withTools = round < maxToolRounds
+    if (opts.budget && round > 0) {
+      const fit = fitToBudget(messages, opts.budget.maxPromptTokens, opts.budget.estimate)
+      // kept, so later rounds send the same (already trimmed) prefix
+      messages = fit.messages
+      if (fit.trimmed > 0) {
+        yield {
+          toolEvent: {
+            phase: 'note',
+            round,
+            name: 'context',
+            summary: `shortened ${fit.trimmed} older tool result${fit.trimmed === 1 ? '' : 's'} to fit the context window`,
+          },
+        }
+      }
+    }
     const stream = await opts.callModel(messages, withTools)
 
     let content = ''

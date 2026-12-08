@@ -80,3 +80,14 @@ test('with agent tools on, web search and Python are listed and "cannot browse t
   assert.doesNotMatch(off, /web_search|execute_python/)
   assert.match(off, /cannot do: browse the internet/)
 })
+
+test('stage 2: with all four tools, reading pages and searching the library are listed', () => {
+  const d = describeSelf({
+    ...facts,
+    tools: ['web_search', 'browse_url', 'query_knowledge_base', 'execute_python'],
+  })
+  assert.match(d, /Open and read public web pages \(browse_url\)/)
+  assert.match(d, /query_knowledge_base/)
+  assert.match(d, /cannot do yet: click or fill in web pages/)
+  assert.doesNotMatch(d, /open full web pages/)
+})

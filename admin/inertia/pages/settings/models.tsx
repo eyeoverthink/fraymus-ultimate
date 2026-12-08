@@ -30,7 +30,7 @@ export default function ModelsPage(props: {
   models: {
     availableModels: NomadOllamaModel[]
     installedModels: NomadInstalledModel[]
-    settings: { chatSuggestionsEnabled: boolean; aiAssistantCustomName: string; remoteOllamaUrl: string; ollamaFlashAttention: boolean; autoThinking: boolean; tasksModel: string; ragEnabled: boolean; libraryGroundAnswers: boolean; libraryPlaceAnswers: boolean; allowRemoteModelDelete: boolean; unloadSharedModels: boolean; embedServerMode: string; embedRoute: { where: 'own' | 'chat'; reason: string } | null; gpuLockPath: string; gpuLockMaxWait: number; contextWindow: string; minRelevance: number; relevanceCheck: boolean; responseStyle: string }
+    settings: { chatSuggestionsEnabled: boolean; aiAssistantCustomName: string; remoteOllamaUrl: string; ollamaFlashAttention: boolean; autoThinking: boolean; agentTools: boolean; tasksModel: string; ragEnabled: boolean; libraryGroundAnswers: boolean; libraryPlaceAnswers: boolean; allowRemoteModelDelete: boolean; unloadSharedModels: boolean; embedServerMode: string; embedRoute: { where: 'own' | 'chat'; reason: string } | null; gpuLockPath: string; gpuLockMaxWait: number; contextWindow: string; minRelevance: number; relevanceCheck: boolean; responseStyle: string }
     /** Effective window per installed model, as resolved by ContextWindowService. */
     resolvedContextWindows?: Record<string, number>
   }
@@ -51,6 +51,8 @@ export default function ModelsPage(props: {
   )
   const [autoThinking, setAutoThinking] = useState(props.models.settings.autoThinking)
   const [ragEnabled, setRagEnabled] = useState(props.models.settings.ragEnabled)
+  // Fraymus Ultimate (agent tools)
+  const [agentTools, setAgentTools] = useState(props.models.settings.agentTools)
   // Outpost settings
   const [libraryGroundAnswers, setLibraryGroundAnswers] = useState(props.models.settings.libraryGroundAnswers)
   const [allowRemoteModelDelete, setAllowRemoteModelDelete] = useState(props.models.settings.allowRemoteModelDelete)
@@ -378,6 +380,16 @@ export default function ModelsPage(props: {
                 }}
                 label="Use thinking automatically when a model supports it"
                 description="Sets the default for models that can think. You can still turn thinking on or off for an individual model in the chat window."
+              />
+              {/* Fraymus Ultimate (agent tools) */}
+              <Switch
+                checked={agentTools}
+                onChange={(newVal) => {
+                  setAgentTools(newVal)
+                  updateSettingMutation.mutate({ key: 'ai.agentTools', value: newVal })
+                }}
+                label="Let the assistant use tools"
+                description="Models that support tools can search the web, read web pages, search your knowledge base and offline library, and run Python in a sandbox, and decide for themselves when to. Off: the knowledge base and library are searched before every answer, as before."
               />
               <Switch
                 checked={ragEnabled}

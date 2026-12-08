@@ -1,0 +1,4 @@
+trafilatura>=2.0,<3
+readability-lxml>=0.8.1,<1
+lxml_html_clean>=0.4,<1
+markdownify>=0.13,<2

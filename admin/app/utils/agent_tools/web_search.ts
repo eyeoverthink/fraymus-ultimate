@@ -10,8 +10,11 @@ import type { ToolResult } from './agent_loop.js'
 import { truncate } from './agent_loop.js'
 
 export const DEFAULT_SEARXNG_URL = 'http://fraymus_searxng:8080'
-const MAX_RESULTS = 5
-const MAX_SNIPPET = 300
+// Stage 2: more and longer snippets; still small next to one browse_url page
+const MAX_RESULTS = 6
+const MAX_SNIPPET = 500
+export const SEARCH_CATEGORIES = ['general', 'news', 'it', 'science'] as const
+export const TIME_RANGES = ['day', 'week', 'month', 'year'] as const
 
 type FetchLike = (
   url: string,
@@ -29,6 +32,10 @@ export type WebSearchOptions = {
   maxResults?: number
   signal?: AbortSignal
   now?: () => Date
+  /** SearXNG category; 'news' gives dated news results. Anything else is ignored. */
+  category?: string
+  /** SearXNG time_range: day, week, month or year. Anything else is ignored. */
+  timeRange?: string
 }
 
 export type WebSearchStatus = 'ok' | 'no_results' | 'offline' | 'unavailable'
@@ -54,8 +61,14 @@ export async function webSearch(
 
   let data: any
   try {
+    const category = (SEARCH_CATEGORIES as readonly string[]).includes(String(opts.category))
+      ? `&categories=${opts.category}`
+      : ''
+    const range = (TIME_RANGES as readonly string[]).includes(String(opts.timeRange))
+      ? `&time_range=${opts.timeRange}`
+      : ''
     const res = await fetchImpl(
-      `${baseUrl}/search?q=${encodeURIComponent(q)}&format=json&safesearch=1`,
+      `${baseUrl}/search?q=${encodeURIComponent(q)}&format=json&safesearch=1${category}${range}`,
       {
         signal,
         headers: { Accept: 'application/json' },
@@ -79,8 +92,20 @@ export async function webSearch(
     }
   }
 
+  // SearXNG already orders by its merged score (a page found by several engines ranks higher); drop repeats of
+  // the same page (http/https, trailing slash) that different engines report under slightly different URLs
+  const seen = new Set<string>()
   const results = (Array.isArray(data?.results) ? data.results : [])
-    .filter((r: any) => r && typeof r.url === 'string')
+    .filter((r: any) => {
+      if (!r || typeof r.url !== 'string' || !/^https?:\/\//i.test(r.url)) return false
+      const key = r.url
+        .replace(/^https?:\/\//i, '')
+        .replace(/\/+$/, '')
+        .toLowerCase()
+      if (seen.has(key)) return false
+      seen.add(key)
+      return true
+    })
     .slice(0, opts.maxResults ?? MAX_RESULTS)
     .map((r: any) => ({
       title: truncate(String(r.title ?? ''), 200),
@@ -92,6 +117,7 @@ export async function webSearch(
         MAX_SNIPPET
       ),
       ...(r.publishedDate ? { published: String(r.publishedDate) } : {}),
+      ...(Array.isArray(r.engines) && r.engines.length > 1 ? { engines: r.engines.length } : {}),
     }))
 
   if (results.length === 0) {
@@ -131,7 +157,7 @@ export async function webSearch(
       query: q,
       retrieved_at: retrievedAt,
       results,
-      note: 'Cite the url of each result you use. Snippets are short; do not state details they do not contain.',
+      note: 'Cite the url of each result you use. Snippets are short: to read a page, call browse_url with its url; do not state details the snippets do not contain.',
     }),
     summary: `${results.length} result${results.length === 1 ? '' : 's'}`,
   }

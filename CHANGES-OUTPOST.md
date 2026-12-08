@@ -302,3 +302,38 @@ here, and each changed place in the code carries a comment starting with `Outpos
   `admin/inertia/lib/api.ts`, `admin/types/kv_store.ts`, `admin/constants/kv_store.ts`.
 - **Tests:** `admin/tests/unit/agent_loop.spec.ts`, `web_search_tool.spec.ts`, `python_sandbox.spec.ts`,
   `agent_prompt.spec.ts`, and a case in `self_description.spec.ts`.
+
+## 16. Agent tools, stage 2: browse_url, query_knowledge_base, context budget, settings toggle
+
+Builds on section 15. All four tools the prompt lists now work; nothing else is claimed.
+
+- **browse_url(url)** — `install/browse/` is a small stdlib-HTTP Python service (`fraymus_browse`, image
+  `fraymus-browse:stage2`, built locally from `python:3.12-slim`; trafilatura for extraction, readability +
+  markdownify as fallback; no browser engine). It returns the page title, the final URL and clean Markdown (capped
+  at 12,000 characters; 3 MB download cap; 15 s total deadline; at most 5 redirects).
+  SSRF guard: http/https only, no user:pass in URLs; every address a host resolves to must be public (`is_global`,
+  plus 0/8, 100.64/10, 169.254/16, 192.0.0/24, 198.18/15, NAT64, multicast and IPv4-mapped forms are refused); the
+  connection goes to the checked address (no second DNS lookup to race), and every redirect is checked again.
+  Docker service names resolve to private addresses and are therefore refused. When DNS or connect fails and two
+  well-known hosts are unreachable too, it answers `offline`. URLs are not logged. Runs as nobody, read-only root,
+  all capabilities dropped, no host port. Tests: `install/browse/tests/test_app.py` (stdlib unittest).
+  Client: `app/utils/agent_tools/browse_url.ts` (`BROWSE_URL`, default `http://fraymus_browse:8080`).
+- **query_knowledge_base(query)** — `app/utils/agent_tools/knowledge_base.ts` runs the knowledge-base hybrid search
+  (only when `rag.enabled`) and the offline library page lookup (only when `library.groundAnswers`) in parallel, each
+  with its own time limit, and returns up to 5 passages with their sources. Passages it returns are added to the
+  answer's Sources list. With `ai.agentTools` on, nothing is retrieved up front any more (`skipRetrieval`, no library
+  fallback) — the model calls the tool when it wants. With it off, the old automatic injection is unchanged. Place
+  lookup still runs up front either way.
+- **web_search** — 6 results, 500-character snippets, duplicate and non-web URLs dropped, an `engines` count for
+  results several engines agree on, optional `category` (general/news/it/science) and `time_range`
+  (day/week/month/year), and a note telling the model to open the best result with browse_url.
+- **Context budget** — `app/utils/agent_tools/context_budget.ts`. Before every model call after the first, the whole
+  conversation (system prompts and tool results included) is estimated against `num_ctx − response reserve`; the
+  oldest tool results are replaced by a short stub first, then the newest is cut. The reasoning panel shows an ℹ️
+  line when that happens. Later rounds get a generation cap from what is actually left in the window.
+- **Prompt / self-description** list web_search, browse_url, query_knowledge_base and execute_python as working, and
+  clicking/filling pages, images, speech, shell, MCP and hardware as not built yet.
+- **Settings → Models**: "Let the assistant use tools" switch (`ai.agentTools`, default on).
+- `compose.agent-tools.yml` gains the `browse` service and `BROWSE_URL`; the admin image tag is
+  `fraymus-ultimate:agent-tools-stage2`.
+- Note: `ollama_controller.ts` was run through the repo's Prettier config, so its diff includes some line re-wrapping.

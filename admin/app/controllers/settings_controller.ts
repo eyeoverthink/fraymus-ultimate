@@ -80,6 +80,8 @@ export default class SettingsController {
     const autoThinking = await KVStore.getValue('ai.autoThinking')
     const tasksModel = await KVStore.getValue('ai.tasksModel')
     const ragEnabled = await KVStore.getValue('rag.enabled')
+    // Fraymus Ultimate (agent tools)
+    const agentTools = await KVStore.getValue('ai.agentTools')
     // Outpost settings
     const libraryGroundAnswers = await KVStore.getValue('library.groundAnswers')
     const libraryPlaceAnswers = await KVStore.getValue('library.placeAnswers')
@@ -121,6 +123,7 @@ export default class SettingsController {
           autoThinking: autoThinking ?? false,
           tasksModel: tasksModel ?? '',
           ragEnabled: ragEnabled ?? true,
+          agentTools: agentTools ?? true,
           libraryGroundAnswers: libraryGroundAnswers ?? true,
           libraryPlaceAnswers: libraryPlaceAnswers ?? true,
           allowRemoteModelDelete: allowRemoteModelDelete ?? false,
@@ -194,9 +197,9 @@ export default class SettingsController {
   }
 
   async getSetting({ request, response }: HttpContext) {
-    const { key } = await getSettingSchema.validate({ key: request.qs().key });
-    const value = await KVStore.getValue(key);
-    return response.status(200).send({ key, value });
+    const { key } = await getSettingSchema.validate({ key: request.qs().key })
+    const value = await KVStore.getValue(key)
+    return response.status(200).send({ key, value })
   }
 
   async updateSetting({ request, response }: HttpContext) {
