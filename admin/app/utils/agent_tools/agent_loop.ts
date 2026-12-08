@@ -95,6 +95,7 @@ export function truncate(text: string, max: number): string {
 
 const describeArgs = (args: Record<string, unknown>): string => {
   if (typeof args.query === 'string') return `"${truncate(args.query, 120)}"`
+  if (typeof args.url === 'string') return truncate(args.url, 120)
   if (typeof args.code === 'string') {
     const lines = args.code.split('\n').length
     return `${lines} line${lines === 1 ? '' : 's'} of Python`

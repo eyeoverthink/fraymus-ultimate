@@ -22,7 +22,14 @@ export function fitToBudget<T extends BudgetMessage>(
   estimate: (msgs: Array<{ role: string; content: string }>) => number
 ): { messages: T[]; trimmed: number; tokens: number } {
   const out = messages.map((m) => ({ ...m }))
-  const cost = () => estimate(out.map((m) => ({ role: m.role, content: text(m.content) })))
+  // tool calls the model made count too (their arguments are part of the prompt on the next call)
+  const cost = () =>
+    estimate(
+      out.map((m) => ({
+        role: m.role,
+        content: text(m.content) + (m.tool_calls ? JSON.stringify(m.tool_calls) : ''),
+      }))
+    )
   let tokens = cost()
   let trimmed = 0
   if (tokens <= maxPromptTokens) return { messages: out, trimmed, tokens }

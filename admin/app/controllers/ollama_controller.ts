@@ -41,7 +41,7 @@ import type { SandboxDocker } from '../utils/agent_tools/python_sandbox.js'
 import type { KbChunk, KnowledgeBaseDeps } from '../utils/agent_tools/knowledge_base.js'
 import { LibrarySearchService } from '#services/library_search_service'
 import { defaultResponseReserve } from '../utils/context_budget.js'
-import { estimateMessagesTokens } from '../utils/token_estimate.js'
+import { estimateMessagesTokens, estimateTokens } from '../utils/token_estimate.js'
 import { resolveMinFinalScore } from '../utils/rag_relevance.js'
 import { RAG_DEFAULT_SCORE_THRESHOLD, RAG_DEFAULT_TOP_K } from '../../constants/ollama.js'
 import { rm } from 'node:fs/promises'
@@ -510,7 +510,7 @@ export default class OllamaController {
    * Fraymus Ultimate (agent tools): the chat as a tool-calling loop. Each model call is a normal chatStream call
    * with the tool schemas added; see app/utils/agent_tools/agent_loop.ts.
    */
-  private _agentStream(
+  private async *_agentStream(
     request: Parameters<OllamaService['chatStream']>[0],
     knowledgeBase: KnowledgeBaseDeps
   ): AsyncIterable<NomadChatStreamChunk | ToolEvent> {
@@ -521,13 +521,31 @@ export default class OllamaController {
       docker: (this.dockerService.docker as unknown as SandboxDocker) ?? null,
       knowledgeBase,
     })
-    // Stage 2: every call is budgeted against the window, system prompts and tool results included. Later rounds
-    // get a generation cap from what is left, not the first round's (which assumed no tool results).
-    const estimate = (msgs: Array<{ role: string; content: string }>) =>
-      Math.ceil(estimateMessagesTokens(msgs) * 1.1)
+    // Stage 2: every call is budgeted against the window: system prompts, tool calls, tool results and the tool
+    // schemas themselves, counted with this model's calibrated token ratio (qwen3 runs ~2x the plain estimate).
+    // Later rounds get a generation cap from what is actually left, not the first round's.
+    const ratio = await this.tokenCalibration.ratioFor(request.model).catch(() => 1)
+    const schemaTokens = Math.ceil(estimateTokens(JSON.stringify(AGENT_TOOL_SCHEMAS), ratio) * 1.1)
+    const estimate = (msgs: Array<{ role: string; content: unknown; tool_calls?: unknown }>) =>
+      schemaTokens +
+      Math.ceil(
+        estimateMessagesTokens(
+          msgs.map((m) => ({
+            role: m.role,
+            content:
+              (typeof m.content === 'string' ? m.content : JSON.stringify(m.content ?? '')) +
+              (m.tool_calls ? JSON.stringify(m.tool_calls) : ''),
+          })),
+          ratio
+        ) * 1.1
+      )
     const numCtx = request.numCtx
-    const reserve = numCtx ? defaultResponseReserve(numCtx) : 0
-    return runAgentLoop({
+    // room kept for the answer: the usual reserve, but at least a quarter of the window (capped at 2048), since a
+    // tool conversation in a small window otherwise leaves the final answer a few hundred tokens
+    const reserve = numCtx
+      ? Math.max(defaultResponseReserve(numCtx), Math.min(2048, Math.floor(numCtx / 4)))
+      : 0
+    yield* runAgentLoop({
       messages: request.messages as unknown as LoopMessage[],
       tools,
       signal: request.signal,
@@ -536,18 +554,7 @@ export default class OllamaController {
         const hasToolResults = messages.some((m) => m.role === 'tool')
         const numPredict =
           numCtx && hasToolResults
-            ? Math.max(
-                reserve,
-                numCtx -
-                  estimate(
-                    messages.map((m) => ({
-                      role: m.role,
-                      content:
-                        typeof m.content === 'string' ? m.content : JSON.stringify(m.content),
-                    }))
-                  ) -
-                  256
-              )
+            ? Math.max(reserve, numCtx - estimate(messages as any) - 128)
             : request.numPredict
         return this.ollamaService.chatStream({
           ...request,
