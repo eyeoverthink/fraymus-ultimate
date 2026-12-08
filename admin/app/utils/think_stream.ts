@@ -32,11 +32,21 @@ export function partialTagSuffix(tag: string, text: string): number {
   return 0
 }
 
-export type ThinkSplit = { content: string; thinking: string }
+/**
+ * `moved`: content already emitted by earlier calls that turned out to be reasoning (see below). Present only when
+ * that happened; the consumer moves what it has shown as the answer into the thinking channel.
+ */
+export type ThinkSplit = { content: string; thinking: string; moved?: string }
 
 export class ThinkTagSplitter {
   private buffer = ''
   private inThink = false
+  // Fraymus Ultimate: some chat templates open the think block in the prompt, so the reply starts mid-thought and
+  // only the closing tag arrives. Seen live with qwen3:30b-a3b: the reasoning ("Okay, the user asked …") was shown as
+  // the answer, ending in a bare "</think>". Until an opening tag has been seen, a closing tag means everything before
+  // it was reasoning. Nothing is held back for this, so a normal answer streams exactly as before.
+  private lonePossible = true
+  private emitted = ''
 
   /**
    * Feed the next slice of raw model output. Returns only what could be
@@ -46,6 +56,7 @@ export class ThinkTagSplitter {
     this.buffer += raw
     let content = ''
     let thinking = ''
+    let moved: string | undefined
 
     while (this.buffer.length > 0) {
       if (this.inThink) {
@@ -62,12 +73,25 @@ export class ThinkTagSplitter {
         }
       } else {
         const openIdx = this.buffer.indexOf(OPEN_TAG)
-        if (openIdx !== -1) {
+        const closeIdx = this.lonePossible ? this.buffer.indexOf(CLOSE_TAG) : -1
+        if (closeIdx !== -1 && (openIdx === -1 || closeIdx < openIdx)) {
+          // a closing tag with no opening one: what came before was reasoning
+          moved = this.emitted
+          thinking += content + this.buffer.slice(0, closeIdx)
+          content = ''
+          this.emitted = ''
+          this.buffer = this.buffer.slice(closeIdx + CLOSE_TAG.length)
+          this.lonePossible = false
+        } else if (openIdx !== -1) {
           content += this.buffer.slice(0, openIdx)
           this.buffer = this.buffer.slice(openIdx + OPEN_TAG.length)
           this.inThink = true
+          this.lonePossible = false
         } else {
-          const hold = partialTagSuffix(OPEN_TAG, this.buffer)
+          const hold = Math.max(
+            partialTagSuffix(OPEN_TAG, this.buffer),
+            this.lonePossible ? partialTagSuffix(CLOSE_TAG, this.buffer) : 0
+          )
           content += this.buffer.slice(0, this.buffer.length - hold)
           this.buffer = this.buffer.slice(this.buffer.length - hold)
           break
@@ -75,7 +99,8 @@ export class ThinkTagSplitter {
       }
     }
 
-    return { content, thinking }
+    if (this.lonePossible) this.emitted += content
+    return moved === undefined ? { content, thinking } : { content, thinking, moved }
   }
 
   /**
@@ -100,7 +125,7 @@ export function splitThinkTags(raw: string): ThinkSplit {
   const tail = splitter.flush()
   return {
     content: streamed.content + tail.content,
-    thinking: streamed.thinking + tail.thinking,
+    thinking: (streamed.moved ?? '') + streamed.thinking + tail.thinking,
   }
 }
 

@@ -434,7 +434,8 @@ class API {
     signal?: AbortSignal,
     onSources?: (sources: ChatSource[]) => void,
     onDoneReason?: (reason: string) => void,
-    onStatus?: (note: string) => void
+    onStatus?: (note: string) => void,
+    onRethink?: () => void
   ): Promise<void> {
     // Axios doesn't support ReadableStream in browser, so need to use fetch
     const serialized = serializeChatRequest({ ...chatRequest, stream: true })
@@ -485,6 +486,9 @@ class API {
             if (typeof data.gpuWait.message === 'string') onStatus?.(data.gpuWait.message)
             continue
           }
+
+          // Fraymus Ultimate: the answer shown so far was the model's reasoning; move it to the thinking panel
+          if (data.rethink) onRethink?.()
 
           // Only the chunk that ends generation carries it; 'length' means the
           // answer was cut off rather than finished (#1342).

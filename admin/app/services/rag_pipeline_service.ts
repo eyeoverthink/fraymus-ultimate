@@ -90,6 +90,10 @@ export class RagPipelineService {
       logger.debug('[RagPipeline] Injecting system prompt')
       systemBlocks.push({ role: 'system', content: SYSTEM_PROMPTS.default })
     }
+    // Fraymus Ultimate: a question about the assistant itself gets the live description of this install
+    if (opts.selfDescription) {
+      systemBlocks.push({ role: 'system', content: opts.selfDescription })
+    }
 
     // The user-managed NOMAD.md goes in front of the formatting prompt so the
     // user's persistent instructions take precedence. Skipped in evals, where a

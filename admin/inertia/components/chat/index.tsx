@@ -525,7 +525,20 @@ export default function Chat({
                 prev.map((m) => (m.id === assistantMsgId ? { ...m, truncated: true } : m))
               )
             },
-            (note) => setWaitNote(note)
+            (note) => setWaitNote(note),
+            () => {
+              // Fraymus Ultimate: a lone closing think tag; what was shown as the answer was reasoning
+              thinkingContent += fullContent
+              fullContent = ''
+              isThinkingPhase = true
+              setMessages((prev) =>
+                prev.map((m) =>
+                  m.id === assistantMsgId
+                    ? { ...m, thinking: (m.thinking ?? '') + m.content, content: '', isThinking: true }
+                    : m
+                )
+              )
+            }
           )
         } catch (error: any) {
           if (error?.name !== 'AbortError') {

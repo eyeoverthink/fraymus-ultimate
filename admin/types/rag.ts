@@ -138,6 +138,8 @@ export type PipelineOptions = {
    *  user's `rag.relevanceCheck` setting; the eval harness passes an explicit
    *  value for the same reason it pins `minFinalScore`. */
   relevanceCheckModel?: string | null
+  /** Fraymus Ultimate: what this install has, for a question about the assistant itself */
+  selfDescription?: string
 }
 
 /**

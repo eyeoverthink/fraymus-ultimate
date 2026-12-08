@@ -63,6 +63,8 @@ export const KV_STORE_SCHEMA = {
   'ai.assistantCustomName':     'string',
   'gpu.type':                   'string',
   'ai.remoteOllamaUrl':         'string',
+  // Fraymus Ultimate: where search-model vectors are made: 'auto' (default), 'chat' or 'own'
+  'ai.embedServer':             'string',
   // Outpost: a remote Ollama is often shared with other apps; deleting a model there needs this explicit opt-in
   'ai.allowRemoteModelDelete':  'boolean',
   // Fraymus Ultimate: on a remote (shared) Ollama the chat page no longer unloads other programs' models unless this is on

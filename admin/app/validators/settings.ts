@@ -51,6 +51,11 @@ export function validateSettingValue(key: KVStoreKey, value: unknown): string | 
             if (!/\.lock$/i.test(p)) return 'The lock file must be a file ending in .lock.'
             return null
         }
+        // Fraymus Ultimate: where search-model vectors are made
+        case 'ai.embedServer':
+            return value === 'auto' || value === 'chat' || value === 'own'
+                ? null
+                : 'Choose auto, chat or own for the search model server.'
         case 'ai.gpuLockMaxWait': {
             const num = Number(value)
             if (!Number.isInteger(num) || num < 0 || num > 900) {

@@ -10,6 +10,7 @@ export const SETTINGS_KEYS: KVStoreKey[] = [
     'system.internetStatusTestUrl',
     'ai.assistantCustomName',
     'ai.remoteOllamaUrl',
+    'ai.embedServer',
     'ai.allowRemoteModelDelete',
     'ai.unloadSharedModels',
     'ai.gpuLockPath',

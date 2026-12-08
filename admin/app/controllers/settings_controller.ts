@@ -91,6 +91,11 @@ export default class SettingsController {
     const minRelevance = await KVStore.getValue('rag.minRelevance')
     const relevanceCheck = await KVStore.getValue('rag.relevanceCheck')
     const responseStyle = await KVStore.getValue('ai.responseStyle')
+    // Fraymus Ultimate: where search-model vectors are made, and why
+    const embedServerMode = String((await KVStore.getValue('ai.embedServer')) ?? 'auto')
+    const embedRoute = remoteOllamaUrl
+      ? await this.ollamaService.embedServer().catch(() => null)
+      : null
     // Resolved window per installed model, so the setting shows what "Auto"
     // actually produced rather than leaving the user to guess. Best-effort:
     // a model whose metadata can't be read simply doesn't get a badge.
@@ -130,6 +135,8 @@ export default class SettingsController {
           // Resolved rather than raw, for the same reason: unset means 'auto',
           // and the select shouldn't have to know that.
           responseStyle: parseResponseStyle(responseStyle),
+          embedServerMode,
+          embedRoute: embedRoute ? { where: embedRoute.where, reason: embedRoute.reason } : null,
         },
         resolvedContextWindows,
       },
@@ -199,6 +206,10 @@ export default class SettingsController {
       return response.status(422).send({ success: false, message: valueError })
     }
     await this.systemService.updateSetting(reqData.key, reqData.value)
+    // Fraymus Ultimate: choose the embedding server again after a change that affects it
+    if (reqData.key === 'ai.embedServer' || reqData.key === 'ai.remoteOllamaUrl') {
+      OllamaService.resetEmbedRoute()
+    }
     return response.status(200).send({ success: true, message: 'Setting updated successfully' })
   }
 }

@@ -30,7 +30,7 @@ export default function ModelsPage(props: {
   models: {
     availableModels: NomadOllamaModel[]
     installedModels: NomadInstalledModel[]
-    settings: { chatSuggestionsEnabled: boolean; aiAssistantCustomName: string; remoteOllamaUrl: string; ollamaFlashAttention: boolean; autoThinking: boolean; tasksModel: string; ragEnabled: boolean; libraryGroundAnswers: boolean; libraryPlaceAnswers: boolean; allowRemoteModelDelete: boolean; unloadSharedModels: boolean; gpuLockPath: string; gpuLockMaxWait: number; contextWindow: string; minRelevance: number; relevanceCheck: boolean; responseStyle: string }
+    settings: { chatSuggestionsEnabled: boolean; aiAssistantCustomName: string; remoteOllamaUrl: string; ollamaFlashAttention: boolean; autoThinking: boolean; tasksModel: string; ragEnabled: boolean; libraryGroundAnswers: boolean; libraryPlaceAnswers: boolean; allowRemoteModelDelete: boolean; unloadSharedModels: boolean; embedServerMode: string; embedRoute: { where: 'own' | 'chat'; reason: string } | null; gpuLockPath: string; gpuLockMaxWait: number; contextWindow: string; minRelevance: number; relevanceCheck: boolean; responseStyle: string }
     /** Effective window per installed model, as resolved by ContextWindowService. */
     resolvedContextWindows?: Record<string, number>
   }
@@ -55,6 +55,8 @@ export default function ModelsPage(props: {
   const [libraryGroundAnswers, setLibraryGroundAnswers] = useState(props.models.settings.libraryGroundAnswers)
   const [allowRemoteModelDelete, setAllowRemoteModelDelete] = useState(props.models.settings.allowRemoteModelDelete)
   const [unloadSharedModels, setUnloadSharedModels] = useState(props.models.settings.unloadSharedModels)
+  // Fraymus Ultimate: keep search-model vectors on NOMAD's own container when it gives the same ones
+  const [embedOwn, setEmbedOwn] = useState(props.models.settings.embedServerMode !== 'chat')
   const [gpuLockPath, setGpuLockPath] = useState(props.models.settings.gpuLockPath)
   const [gpuLockMaxWait, setGpuLockMaxWait] = useState(String(props.models.settings.gpuLockMaxWait))
   const [libraryPlaceAnswers, setLibraryPlaceAnswers] = useState(props.models.settings.libraryPlaceAnswers)
@@ -428,6 +430,28 @@ export default function ModelsPage(props: {
                   label="Unload other models on the remote server"
                   description="When you switch chat models, NOMAD can unload every other model on the AI server to free memory. On a server other apps share, that unloads their models too. Leave this off unless NOMAD is the only user of that server."
                 />
+              )}
+              {remoteOllamaUrl && (
+                <div>
+                  <Switch
+                    checked={embedOwn}
+                    onChange={(newVal) => {
+                      setEmbedOwn(newVal)
+                      updateSettingMutation.mutate({ key: 'ai.embedServer', value: newVal ? 'auto' : 'chat' })
+                    }}
+                    label="Make search vectors on NOMAD's own AI container"
+                    description="Document search turns each question into a vector with a small search model. On a shared AI server that request waits behind other apps and can push their chat model out of memory. When NOMAD's own AI container has the same search model and gives the same vectors, it does this on its CPU instead (a search question takes milliseconds there)."
+                  />
+                  {props.models.settings.embedRoute && (
+                    <p className="mt-1 text-xs text-text-secondary">
+                      Now:{' '}
+                      {props.models.settings.embedRoute.where === 'own'
+                        ? "NOMAD's own AI container (CPU)"
+                        : 'the chat server'}
+                      . {props.models.settings.embedRoute.reason}
+                    </p>
+                  )}
+                </div>
               )}
               {/* Fraymus Ultimate: wait for a shared graphics card */}
               <Input

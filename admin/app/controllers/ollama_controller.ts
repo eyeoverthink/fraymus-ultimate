@@ -22,6 +22,8 @@ import type { PipelineTrace } from '../../types/rag.js'
 import { buildCitations } from '../utils/rag_prompt.js'
 import { groundSources } from '../utils/grounded_quotes.js'
 import { wantsLibraryLookup } from '../utils/library_text.js'
+import { asksAboutSelf } from '../utils/self_description.js'
+import { SelfDescriptionService } from '#services/self_description_service'
 import logger from '@adonisjs/core/services/logger'
 import { rm } from 'node:fs/promises'
 import {
@@ -180,14 +182,19 @@ export default class OllamaController {
       // Fraymus Ultimate: the question as asked, before retrieval adds context (grounded quotes ignore its numbers)
       const askedQuestion =
         [...reqData.messages].reverse().find((m) => m.role === 'user')?.content ?? ''
+      const aboutSelf = asksAboutSelf(askedQuestion)
       const trace = await this.ragPipelineService.buildPrompt(reqData.messages, reqData.model, {
         collection: collectionFilter ?? undefined,
         // Fraymus Ultimate: a request to make or calculate something ("a poem about my cat", "17 times 23") gets no
         // document search either. Measured: both were given unquoted knowledge-base pages as "consulted" sources
-        skipRetrieval: !ragEnabled || !wantsLibraryLookup(askedQuestion),
+        skipRetrieval: !ragEnabled || !wantsLibraryLookup(askedQuestion) || aboutSelf,
         // Outpost: never wait long for document search, and answer from the offline library when it finds nothing
         searchTimeoutMs: 8000,
-        libraryFallback: (await KVStore.getValue('library.groundAnswers')) ?? true,
+        libraryFallback: !aboutSelf && ((await KVStore.getValue('library.groundAnswers')) ?? true),
+        // Fraymus Ultimate: "what can you do?" is answered from what this install has, not from the model's idea of itself
+        selfDescription: aboutSelf
+          ? await new SelfDescriptionService().describe(reqData.model).catch(() => undefined)
+          : undefined,
         placeLookup: (await KVStore.getValue('library.placeAnswers')) ?? true,
       })
       reqData.messages = trace.messages
@@ -270,6 +277,8 @@ export default class OllamaController {
             signal: abortController.signal,
           })
           for await (const chunk of stream) {
+            // Fraymus Ultimate: what streamed so far was reasoning; the saved answer starts again
+            if (chunk.rethink) fullContent = ''
             if (chunk.message?.content) {
               fullContent += chunk.message.content
             }
@@ -513,6 +522,7 @@ export default class OllamaController {
 
     // Save remote URL and mark service as installed
     await KVStore.setValue('ai.remoteOllamaUrl', remoteUrl.trim())
+    OllamaService.resetEmbedRoute()
     ollamaService.installed = true
     ollamaService.installation_status = 'idle'
     await ollamaService.save()

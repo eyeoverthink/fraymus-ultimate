@@ -18,6 +18,8 @@ import transmit from '@adonisjs/transmit/services/main'
 import Fuse, { IFuseOptions } from 'fuse.js'
 import { BROADCAST_CHANNELS } from '../../constants/broadcast.js'
 import env from '#start/env'
+import { chooseEmbedServer, type EmbedServer, type EmbedServerMode } from '../utils/embed_server.js'
+import { PROBE_TEXT, SAME_OUTPUT, cosine } from '../utils/host_ai.js'
 import { NOMAD_API_DEFAULT_BASE_URL } from '../../constants/misc.js'
 import KVStore from '#models/kv_store'
 import {
@@ -127,6 +129,8 @@ export type NomadChatStreamChunk = {
   usage?: NomadChatUsage
   // Present only on the chunk that ends generation. See NomadChatResponse.
   done_reason?: string
+  // Fraymus Ultimate: the content streamed before this chunk was reasoning (a lone closing think tag)
+  rethink?: boolean
 }
 
 type ChatInput = {
@@ -821,6 +825,8 @@ export class OllamaService {
               content: split.content,
               thinking: nativeThinking + split.thinking,
             },
+            // Fraymus Ultimate: the answer streamed so far was reasoning (a lone closing think tag)
+            ...(split.moved !== undefined ? { rethink: true } : {}),
             done: chunk.done === true,
             ...(chunk.done
               ? {
@@ -889,6 +895,7 @@ export class OllamaService {
             content: split.content,
             thinking: nativeThinking + split.thinking,
           },
+          ...(split.moved !== undefined ? { rethink: true } : {}),
           done: finishReason !== null && finishReason !== undefined,
           // OpenAI's finish_reason uses the same 'stop' / 'length' values.
           ...(finishReason ? { done_reason: finishReason } : {}),
@@ -1111,6 +1118,87 @@ export class OllamaService {
   }
 
   /**
+   * Fraymus Ultimate: where embeddings go (see app/utils/embed_server.ts). Re-read every minute; the comparison of
+   * the two servers' vectors runs once per remote URL for the life of the process (it loads the embedder on the
+   * remote server once).
+   */
+  private static embedRoute: { server: EmbedServer; at: number } | null = null
+  private static embedSameOutput = new Map<string, boolean | null>()
+  private static readonly EMBED_ROUTE_TTL_MS = 60_000
+
+  /** Forget the chosen embedding server (after a failure, or when settings change). */
+  static resetEmbedRoute() {
+    OllamaService.embedRoute = null
+  }
+
+  async embedServer(model = EMBEDDING_MODEL_NAME): Promise<EmbedServer> {
+    const cached = OllamaService.embedRoute
+    if (cached && Date.now() - cached.at < OllamaService.EMBED_ROUTE_TTL_MS) return cached.server
+    const rawMode = String((await KVStore.getValue('ai.embedServer')) ?? 'auto')
+    const mode: EmbedServerMode = rawMode === 'chat' || rawMode === 'own' ? rawMode : 'auto'
+    const remote =
+      ((await KVStore.getValue('ai.remoteOllamaUrl')) as string | null)
+        ?.trim()
+        .replace(/\/+$/, '') || null
+    let ownUrl: string | null = null
+    let ownHasModel = false
+    let sameOutput: boolean | null = null
+    if (remote && mode !== 'chat') {
+      const { HostAiService } = await import('./host_ai_service.js')
+      const host = new HostAiService()
+      for (const url of await host.ownOllamaUrls()) {
+        try {
+          const res = await axios.get(`${url}/api/tags`, { timeout: 3000 })
+          ownUrl = url
+          ownHasModel = (res.data?.models ?? []).some((m: { name?: string }) => m.name === model)
+          break
+        } catch {
+          // not reachable on this port; try the next
+        }
+      }
+      if (ownUrl && ownHasModel) {
+        const key = `${remote}|${ownUrl}|${model}`
+        if (
+          !OllamaService.embedSameOutput.has(key) ||
+          OllamaService.embedSameOutput.get(key) === null
+        ) {
+          const [a, b] = await Promise.all([
+            host.embed(ownUrl, PROBE_TEXT, model),
+            host.embed(remote, PROBE_TEXT, model),
+          ])
+          OllamaService.embedSameOutput.set(key, a && b ? cosine(a, b) >= SAME_OUTPUT : null)
+        }
+        sameOutput = OllamaService.embedSameOutput.get(key) ?? null
+      }
+    }
+    const server = chooseEmbedServer({ mode, remoteUrl: remote, ownUrl, ownHasModel, sameOutput })
+    if (cached?.server.where !== server.where) {
+      logger.info(
+        `[OllamaService] embeddings on ${server.where === 'own' ? `${server.url} (CPU)` : 'the chat server'}: ${server.reason}`
+      )
+    }
+    OllamaService.embedRoute = { server, at: Date.now() }
+    return server
+  }
+
+  /** Embeddings on NOMAD's own AI container, CPU only (num_gpu 0): no graphics-card wait, nothing loaded there. */
+  private async _embedOnOwn(
+    url: string,
+    model: string,
+    input: string[]
+  ): Promise<{ embeddings: number[][] }> {
+    const response = await axios.post(
+      `${url}/api/embed`,
+      { model, input, truncate: true, options: { num_ctx: 8192, num_gpu: 0 } },
+      { timeout: 60000 }
+    )
+    if (!Array.isArray(response.data?.embeddings)) {
+      throw new Error('Invalid /api/embed response — missing embeddings array')
+    }
+    return { embeddings: response.data.embeddings }
+  }
+
+  /**
    * Generate embeddings for the given input strings.
    * Tries the Ollama native /api/embed endpoint first, falls back to /v1/embeddings.
    *
@@ -1120,6 +1208,23 @@ export class OllamaService {
    */
   public async embed(model: string, input: string[]): Promise<{ embeddings: number[][] }> {
     await this._ensureDependencies()
+    // Fraymus Ultimate: NOMAD's own container on the CPU when it gives the same vectors (see embedServer). A failure
+    // there falls back to the chat server below, so search never depends on the own container.
+    const route = await this.embedServer(model).catch(() => null)
+    if (route?.where === 'own' && route.url) {
+      try {
+        return await this._embedOnOwn(
+          route.url,
+          model,
+          input.map((x) => x.slice(0, OllamaService.EMBED_MAX_INPUT_CHARS))
+        )
+      } catch (err) {
+        logger.warn(
+          `[OllamaService] embeddings on NOMAD's own container failed, using the chat server: ${err instanceof Error ? err.message : err}`
+        )
+        OllamaService.resetEmbedRoute()
+      }
+    }
     // Indexing runs in the background, so it may wait as long as a lock can live; a chat's query
     // embedding has already waited in the controller and finds the card free here.
     await this.awaitGpu({ maxWaitS: MAX_WAIT_LIMIT_S })
