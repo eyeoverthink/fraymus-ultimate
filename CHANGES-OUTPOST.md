@@ -337,3 +337,23 @@ Builds on section 15. All four tools the prompt lists now work; nothing else is 
 - `compose.agent-tools.yml` gains the `browse` service and `BROWSE_URL`; the admin image tag is
   `fraymus-ultimate:agent-tools-stage2`.
 - Note: `ollama_controller.ts` was run through the repo's Prettier config, so its diff includes some line re-wrapping.
+
+### Stage 2 measured on fraymus-home (2026-12-08, qwen3:30b-a3b via the host's Ollama, think off)
+
+- Images: `fraymus-browse:stage2` 225 MB; `fraymus-ultimate:agent-tools-stage2` 2.81 GB.
+- Tests: browse service 15/15 (in the image); admin unit suite 773 tests, 760 pass, 13 fail — the same 13 that fail
+  on the stage-1 base (11 files that need a booted app and database, 2 `evaluateBindMounts` path tests).
+- Page reader, direct: news.ycombinator.com 1.5 s (title, final URL, 3,905 chars); example.com 0.2 s; a Wikipedia
+  article 0.9 s (capped at 12,000 chars). Refused: `nomad_mysql`, `nomad_admin`, `fraymus_searxng`, 169.254.169.254,
+  localhost, 127.0.0.1, [::1], 0.0.0.0, `file://`, user:pass URLs. No URLs in its log.
+- Chat "search, then open HN and summarize the top story": web_search → browse_url → correct top story with points
+  and comments, 119 s.
+- Chat "look it up in the offline library": first run made two query_knowledge_base calls and was cut off at 425
+  tokens (`done_reason=length`) — fixed by budgeting with the calibrated token ratio; rerun: one call, complete
+  answer with the library page as its source, 83 s. The library lookup picked "Mount Everest in 2013" rather than the
+  main article (existing library search behavior).
+- Offline chat (SearXNG and the page reader moved onto an internal Docker network): browse_url → `offline`; the
+  answer said the machine has no internet connection and invented nothing, 39 s.
+- Limitation: NOMAD sizes qwen3:30b-a3b's window at 4,096 tokens on this machine (the KV-memory check finds no room
+  next to the 17 GB weights on a 12 GB card). The system prompts take most of that, so tool results are trimmed
+  often. A larger window needs a decision about GPU memory on a shared card and is not changed here.
