@@ -76,6 +76,8 @@ export const KV_STORE_SCHEMA = {
   'ai.gpuLockMaxWait':          'string',
   'ai.ollamaFlashAttention':    'boolean',
   'ai.autoThinking':            'boolean',
+  // Fraymus Ultimate (agent tools): offer web_search and execute_python to models that can call tools (unset = on)
+  'ai.agentTools':              'boolean',
   // Model used for ancillary AI work (chat titles, chat suggestions) instead of
   // whatever chat model the user last used. Unset/null keeps the previous
   // behaviour: titles use the chat model, suggestions use chat.lastModel.

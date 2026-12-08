@@ -69,3 +69,14 @@ test('the description lists what is installed and nothing else', () => {
   })
   assert.doesNotMatch(bare, /offline books|maps of|drug reference|Knowledge Base/)
 })
+
+test('with agent tools on, web search and Python are listed and "cannot browse the internet" is dropped', () => {
+  const d = describeSelf({ ...facts, tools: ['web_search', 'execute_python'] })
+  assert.match(d, /Search the live web \(web_search/)
+  assert.match(d, /Run Python code in a sandbox \(execute_python\)/)
+  assert.doesNotMatch(d, /cannot do: browse the internet/)
+  assert.match(d, /cannot do yet: open full web pages, generate images/)
+  const off = describeSelf({ ...facts, tools: [] })
+  assert.doesNotMatch(off, /web_search|execute_python/)
+  assert.match(off, /cannot do: browse the internet/)
+})

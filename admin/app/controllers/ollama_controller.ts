@@ -1,6 +1,11 @@
 import { ChatService } from '#services/chat_service'
 import { DockerService } from '#services/docker_service'
-import { GpuBusyError, OllamaService, type NomadChatUsage } from '#services/ollama_service'
+import {
+  GpuBusyError,
+  OllamaService,
+  type NomadChatStreamChunk,
+  type NomadChatUsage,
+} from '#services/ollama_service'
 import { waitingMessage } from '#services/gpu_lock'
 import { TokenCalibrationService } from '#services/token_calibration_service'
 import { RagPipelineService } from '#services/rag_pipeline_service'
@@ -25,6 +30,14 @@ import { wantsLibraryLookup } from '../utils/library_text.js'
 import { asksAboutSelf } from '../utils/self_description.js'
 import { SelfDescriptionService } from '#services/self_description_service'
 import logger from '@adonisjs/core/services/logger'
+import { runAgentLoop, type LoopMessage, type ToolEvent } from '../utils/agent_tools/agent_loop.js'
+import {
+  AGENT_TOOL_NAMES,
+  AGENT_TOOL_SCHEMAS,
+  agentSystemPrompt,
+  buildAgentTools,
+} from '../utils/agent_tools/registry.js'
+import type { SandboxDocker } from '../utils/agent_tools/python_sandbox.js'
 import { rm } from 'node:fs/promises'
 import {
   attachImagesToLatestUserMessage,
@@ -183,6 +196,12 @@ export default class OllamaController {
       const askedQuestion =
         [...reqData.messages].reverse().find((m) => m.role === 'user')?.content ?? ''
       const aboutSelf = asksAboutSelf(askedQuestion)
+      // Fraymus Ultimate (agent tools): web_search and execute_python are offered when the model can call tools,
+      // the backend is native Ollama, and ai.agentTools is not switched off (unset means on)
+      const toolsEnabled =
+        (await this.ollamaService.getModelInfo(reqData.model)).hasTools === true &&
+        ((await KVStore.getValue('ai.agentTools')) ?? true) !== false &&
+        (await this.ollamaService.isNativeBackend())
       const trace = await this.ragPipelineService.buildPrompt(reqData.messages, reqData.model, {
         collection: collectionFilter ?? undefined,
         // Fraymus Ultimate: a request to make or calculate something ("a poem about my cat", "17 times 23") gets no
@@ -193,7 +212,9 @@ export default class OllamaController {
         libraryFallback: !aboutSelf && ((await KVStore.getValue('library.groundAnswers')) ?? true),
         // Fraymus Ultimate: "what can you do?" is answered from what this install has, not from the model's idea of itself
         selfDescription: aboutSelf
-          ? await new SelfDescriptionService().describe(reqData.model).catch(() => undefined)
+          ? await new SelfDescriptionService()
+              .describe(reqData.model, toolsEnabled ? [...AGENT_TOOL_NAMES] : [])
+              .catch(() => undefined)
           : undefined,
         placeLookup: (await KVStore.getValue('library.placeAnswers')) ?? true,
       })
@@ -238,10 +259,20 @@ export default class OllamaController {
       // Separate sessionId and the resolved thinking preference from the Ollama request payload —
       // Ollama rejects unknown fields, and `think` is re-derived above (not forwarded raw).
       const { sessionId, think: _thinkPref, ...ollamaRequest } = reqData
-      const upstreamMessages = attachImagesToLatestUserMessage(
+      let upstreamMessages = attachImagesToLatestUserMessage(
         ollamaRequest.messages,
         normalizedImages
       )
+      if (toolsEnabled) {
+        // after the leading system block (NOMAD.md stays first), before the conversation
+        const firstNonSystem = upstreamMessages.findIndex((m) => m.role !== 'system')
+        const at = firstNonSystem === -1 ? upstreamMessages.length : firstNonSystem
+        upstreamMessages = [
+          ...upstreamMessages.slice(0, at),
+          { role: 'system', content: agentSystemPrompt() },
+          ...upstreamMessages.slice(at),
+        ] as typeof upstreamMessages
+      }
 
       // Save user message to DB before streaming if sessionId provided
       let userContent: string | null = null
@@ -265,7 +296,7 @@ export default class OllamaController {
         let doneReason: string | undefined
         let completionTokens: number | undefined
         try {
-          const stream = await this.ollamaService.chatStream({
+          const streamRequest = {
             ...ollamaRequest,
             messages: upstreamMessages,
             think,
@@ -273,10 +304,19 @@ export default class OllamaController {
             numCtx,
             numPredict,
             keepAlive,
-          sampler,
+            sampler,
             signal: abortController.signal,
-          })
-          for await (const chunk of stream) {
+          }
+          const stream: AsyncIterable<NomadChatStreamChunk | ToolEvent> = toolsEnabled
+            ? this._agentStream(streamRequest)
+            : await this.ollamaService.chatStream(streamRequest)
+          for await (const item of stream) {
+            // Fraymus Ultimate (agent tools): tool activity goes to the client as its own event, never into the answer
+            if ('toolEvent' in item) {
+              response.response.write(`data: ${JSON.stringify(item)}\n\n`)
+              continue
+            }
+            const chunk = item
             // Fraymus Ultimate: what streamed so far was reasoning; the saved answer starts again
             if (chunk.rethink) fullContent = ''
             if (chunk.message?.content) {
@@ -284,7 +324,7 @@ export default class OllamaController {
             }
             if (chunk.usage) {
               completionTokens = chunk.usage.completionTokens
-              this._recordUsage(reqData.model, trace, chunk.usage)
+              this._recordUsage(reqData.model, trace, chunk.usage as NomadChatUsage)
             }
             if (chunk.done_reason) doneReason = chunk.done_reason
             response.response.write(`data: ${JSON.stringify(chunk)}\n\n`)
@@ -328,7 +368,18 @@ export default class OllamaController {
       // Non-streaming (legacy) path
       let result
       try {
-        result = await this.ollamaService.chat({
+        if (toolsEnabled) {
+          result = await this._agentComplete({
+            ...ollamaRequest,
+            messages: upstreamMessages,
+            think,
+            thinkingCapable: thinkingCapability,
+            numCtx,
+            numPredict,
+            keepAlive,
+            sampler,
+          })
+        } else result = await this.ollamaService.chat({
           ...ollamaRequest,
           messages: upstreamMessages,
           think,
@@ -395,6 +446,59 @@ export default class OllamaController {
         })
       }
       throw error
+    }
+  }
+
+  /**
+   * Fraymus Ultimate (agent tools): the chat as a tool-calling loop. Each model call is a normal chatStream call
+   * with the tool schemas added; see app/utils/agent_tools/agent_loop.ts.
+   */
+  private _agentStream(
+    request: Parameters<OllamaService['chatStream']>[0]
+  ): AsyncIterable<NomadChatStreamChunk | ToolEvent> {
+    const tools = buildAgentTools({
+      searxngUrl: process.env.SEARXNG_URL,
+      sandboxImage: process.env.PYTHON_SANDBOX_IMAGE,
+      docker: (this.dockerService.docker as unknown as SandboxDocker) ?? null,
+    })
+    return runAgentLoop({
+      messages: request.messages as unknown as LoopMessage[],
+      tools,
+      signal: request.signal,
+      callModel: (messages, withTools) =>
+        this.ollamaService.chatStream({
+          ...request,
+          messages: messages as any,
+          ...(withTools ? { tools: AGENT_TOOL_SCHEMAS } : {}),
+        }),
+    }) as AsyncIterable<NomadChatStreamChunk | ToolEvent>
+  }
+
+  /** Fraymus Ultimate (agent tools): the non-streaming chat, collected from the same loop. */
+  private async _agentComplete(request: Parameters<OllamaService['chatStream']>[0]) {
+    let content = ''
+    let thinking = ''
+    let usage: NomadChatUsage | undefined
+    let doneReason: string | undefined
+    const tools: ToolEvent['toolEvent'][] = []
+    for await (const item of this._agentStream(request)) {
+      if ('toolEvent' in item) {
+        tools.push(item.toolEvent)
+        continue
+      }
+      if (item.rethink) content = ''
+      content += item.message?.content ?? ''
+      thinking += item.message?.thinking ?? ''
+      if (item.usage) usage = item.usage
+      if (item.done_reason) doneReason = item.done_reason
+    }
+    return {
+      message: { content, thinking: thinking || undefined },
+      done: true,
+      model: request.model,
+      ...(usage ? { usage } : {}),
+      ...(doneReason ? { done_reason: doneReason } : {}),
+      tool_activity: tools,
     }
   }
 

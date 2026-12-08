@@ -17,6 +17,7 @@ export const SETTINGS_KEYS: KVStoreKey[] = [
     'ai.gpuLockMaxWait',
     'ai.ollamaFlashAttention',
     'ai.autoThinking',
+    'ai.agentTools',
     'ai.tasksModel',
     'ai.contextWindow',
     'ai.keepAlive',

@@ -68,7 +68,7 @@ export class SelfDescriptionService {
   }
 
   /** The system note describing this install, for the model that will answer. */
-  async describe(model: string): Promise<string> {
-    return describeSelf({ ...(await this.facts()), model })
+  async describe(model: string, tools: string[] = []): Promise<string> {
+    return describeSelf({ ...(await this.facts()), model, tools })
   }
 }

@@ -51,6 +51,8 @@ function nsToMs(ns: number | undefined): number | undefined {
  */
 export type NomadModelInfo = {
   hasThinking: boolean
+  /** Fraymus Ultimate: /api/show lists the 'tools' capability (the model can call tools). */
+  hasTools?: boolean
   /** Trained context length, e.g. `llama.context_length`. The hard ceiling for num_ctx. */
   contextLength?: number
   /** e.g. "8.0B" — the honest source for model size, vs. guessing from the tag name. */
@@ -123,7 +125,8 @@ export type NomadChatResponse = {
 }
 
 export type NomadChatStreamChunk = {
-  message: { content: string; thinking?: string }
+  // Fraymus Ultimate: tool_calls is present when the model asked for a tool (native transport, tools offered)
+  message: { content: string; thinking?: string; tool_calls?: Array<{ function: { name: string; arguments?: any } }> }
   done: boolean
   // Present only on the final chunk of a stream.
   usage?: NomadChatUsage
@@ -172,6 +175,8 @@ type ChatInput = {
   // Aborts the upstream request when the client disconnects, so an abandoned generation
   // doesn't keep decoding server-side and block Ollama's single parallel slot (#1065).
   signal?: AbortSignal
+  // Fraymus Ultimate: tool definitions (Ollama native `tools` field). Native transport only.
+  tools?: object[]
 }
 
 /**
@@ -187,8 +192,12 @@ function toNativeMessages(messages: ChatInput['messages']): Array<{
 }> {
   return messages.map((message) => {
     const content = (message as { content?: unknown }).content
+    // Fraymus Ultimate: the agent loop's assistant tool calls and tool results must reach Ollama intact
+    const extra: Record<string, unknown> = {}
+    if (Array.isArray((message as any).tool_calls)) extra.tool_calls = (message as any).tool_calls
+    if (typeof (message as any).tool_name === 'string') extra.tool_name = (message as any).tool_name
     if (!Array.isArray(content)) {
-      return { role: message.role as string, content: (content as string) ?? '' }
+      return { role: message.role as string, content: (content as string) ?? '', ...extra }
     }
 
     const text: string[] = []
@@ -281,6 +290,12 @@ export class OllamaService {
       })()
     }
     return this.initPromise
+  }
+
+  /** Fraymus Ultimate: whether chats go over Ollama's native API (the only transport the agent tools use). */
+  public async isNativeBackend(): Promise<boolean> {
+    await this._ensureDependencies()
+    return this._isNativeBackend()
   }
 
   /**
@@ -799,6 +814,7 @@ export class OllamaService {
       // model keeps reasoning regardless of the user's ai.autoThinking preference.
       ...(chatRequest.think !== undefined ? { think: chatRequest.think } : {}),
       ...(chatRequest.keepAlive !== undefined ? { keep_alive: chatRequest.keepAlive } : {}),
+      ...(chatRequest.tools?.length ? { tools: chatRequest.tools as any } : {}),
       options: this._nativeOptions(chatRequest),
     })
 
@@ -820,10 +836,12 @@ export class OllamaService {
         for await (const chunk of iterator) {
           const split = splitter.push(chunk.message?.content ?? '')
           const nativeThinking = chunk.message?.thinking ?? ''
+          const toolCalls = (chunk.message as any)?.tool_calls
           yield {
             message: {
               content: split.content,
               thinking: nativeThinking + split.thinking,
+              ...(Array.isArray(toolCalls) && toolCalls.length ? { tool_calls: toolCalls } : {}),
             },
             // Fraymus Ultimate: the answer streamed so far was reasoning (a lone closing think tag)
             ...(split.moved !== undefined ? { rethink: true } : {}),
@@ -941,6 +959,7 @@ export class OllamaService {
       const data = response.data ?? {}
       const info: NomadModelInfo = {
         hasThinking: Array.isArray(data.capabilities) && data.capabilities.includes('thinking'),
+        hasTools: Array.isArray(data.capabilities) && data.capabilities.includes('tools'),
         contextLength: readContextLength(data.model_info),
         parameterSize: data.details?.parameter_size,
         quantizationLevel: data.details?.quantization_level,

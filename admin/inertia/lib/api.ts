@@ -487,6 +487,15 @@ class API {
             continue
           }
 
+          // Fraymus Ultimate (agent tools): a tool call or its result, shown in the reasoning panel, not the answer
+          if (data.toolEvent) {
+            const t = data.toolEvent
+            const line =
+              t.phase === 'call' ? `\n🔧 ${t.summary}\n` : `${t.ok === false ? '⚠️' : '✅'} ${t.name}: ${t.summary}\n`
+            onChunk('', line, false)
+            continue
+          }
+
           // Fraymus Ultimate: the answer shown so far was the model's reasoning; move it to the thinking panel
           if (data.rethink) onRethink?.()
 

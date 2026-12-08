@@ -39,6 +39,8 @@ export type SelfFacts = {
   libraryAnswers: boolean
   documentSearch: boolean
   drugLabels: number
+  /** Fraymus Ultimate (agent tools): tools offered to the model in this chat, e.g. ['web_search', 'execute_python'] */
+  tools?: string[]
 }
 
 const MAX_BOOKS_LISTED = 15
@@ -86,6 +88,11 @@ export function describeSelf(f: SelfFacts): string {
       `Look up medicines in the offline drug reference (${f.drugLabels.toLocaleString('en-US')} labels).`
     )
   }
+  const tools = f.tools ?? []
+  if (tools.includes('web_search'))
+    can.push('Search the live web (web_search, through the local search engine) when this machine is online.')
+  if (tools.includes('execute_python'))
+    can.push('Run Python code in a sandbox (execute_python) to calculate and check results.')
   can.push(
     'Write, explain, summarise, translate and reason in the conversation itself, like any chat assistant.'
   )
@@ -96,8 +103,11 @@ export function describeSelf(f: SelfFacts): string {
     lines.push('Apps on this server that the user can open (you cannot operate them yourself):')
     for (const a of f.apps) lines.push(`- ${a.name}${a.description ? `: ${a.description}` : ''}`)
   }
+  const cannot = tools.includes('web_search')
+    ? 'What it cannot do yet: open full web pages, generate images or speech, run shell commands, control hardware, make phone calls or send messages, or remember other conversations.'
+    : 'What it cannot do: browse the internet, make phone calls or send messages, or remember other conversations.'
   lines.push(
-    'What it cannot do: browse the internet, make phone calls or send messages, or remember other conversations.' +
+    cannot +
       ' Answers written from general knowledge can be wrong; for safety-critical questions (medicine, first aid)' +
       ' point to the sources above.'
   )

@@ -261,3 +261,33 @@ here, and each changed place in the code carries a comment starting with `Outpos
   `admin/inertia/pages/settings/maps.tsx`, `admin/inertia/lib/api.ts`, `admin/package.json`.
 - **Tests:** `admin/tests/unit/terrain_tiles.spec.ts` (tile maths, zoom under a budget, PMTiles header bounds,
   terrarium decoding, the PNG check, where the hillshade goes in the style).
+
+## 15. Agent tools, stage 1: web search and sandboxed Python in chat
+- **Why:** the assistant only generated text, so it told people it had no real-time data and guessed at sums. The
+  plan (Vaughn's NOMAD.md draft) is a tool-using assistant; this stage wires the first two tools and nothing else.
+- **Change:**
+  - **Tool loop** (`agent_loop.ts`): with a model whose `/api/show` lists the `tools` capability, on native Ollama,
+    chat offers tools through Ollama's `tools` field and runs model → tool calls → results fed back → model again,
+    at most 6 rounds with tools, then once more without tools so it always ends with an answer. Unknown tools,
+    tools that throw and slow tools never crash the chat; results are cut to 4,000 characters. New setting
+    `ai.agentTools` (unset = on) switches it off.
+  - **`web_search(query)`** queries a self-hosted SearXNG (`fraymus_searxng`, JSON output, no host port, only the
+    NOMAD Docker network reaches it) and returns the top 5 titles, URLs and snippets. With no internet SearXNG's
+    engines all fail and the model is told "offline"; SearXNG down is "unavailable". Neither throws.
+  - **`execute_python(code)`** runs each call in a fresh `python:3-slim` container: no network, read-only root,
+    64 MB tmpfs `/work`, 256 MB memory, 1 CPU, 64 processes, all capabilities dropped, `no-new-privileges`, user
+    `nobody`, killed after 20 s, always removed. There is no plain-subprocess fallback on purpose: the admin
+    container holds the Docker socket, so unsandboxed Python there could take over the host.
+  - **Prompt:** a system note adapted from the NOMAD.md draft ("act, don't apologize", "verify before reporting",
+    "zero fluff") that lists only the two working tools, names the rest as not built yet, and forbids claiming a
+    tool use with no tool result. The self-description stops saying "cannot browse the internet" when web search
+    is on.
+  - **UI:** each tool call and result appears as a line in the reasoning panel, never in the saved answer.
+- **Install:** `install/searxng/setup_searxng.sh` (writes settings.yml with a locally generated secret_key, never
+  printed or committed), `compose.agent-tools.yml` (admin image + the SearXNG service).
+- **Files:** `admin/app/utils/agent_tools/{agent_loop,web_search,python_sandbox,registry}.ts` (new),
+  `admin/app/controllers/ollama_controller.ts`, `admin/app/services/ollama_service.ts`,
+  `admin/app/utils/self_description.ts`, `admin/app/services/self_description_service.ts`,
+  `admin/inertia/lib/api.ts`, `admin/types/kv_store.ts`, `admin/constants/kv_store.ts`.
+- **Tests:** `admin/tests/unit/agent_loop.spec.ts`, `web_search_tool.spec.ts`, `python_sandbox.spec.ts`,
+  `agent_prompt.spec.ts`, and a case in `self_description.spec.ts`.
