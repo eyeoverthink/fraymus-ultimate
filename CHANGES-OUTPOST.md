@@ -357,3 +357,46 @@ Builds on section 15. All four tools the prompt lists now work; nothing else is 
 - Limitation: NOMAD sizes qwen3:30b-a3b's window at 4,096 tokens on this machine (the KV-memory check finds no room
   next to the 17 GB weights on a 12 GB card). The system prompts take most of that, so tool results are trimmed
   often. A larger window needs a decision about GPU memory on a shared card and is not changed here.
+
+## 17. Agent tools, stage 3: images, speech, vision, the shared GPU lock, 16K for qwen3:14b
+
+**New tools** (offered only when their service is configured and answering; the prompt lists exactly the tools this
+chat has and names the rest as not available):
+
+- `generate_image(prompt, negative_prompt?, width?, height?)`: Stable Diffusion XL base 1.0 through this machine's
+  ComfyUI HTTP API (`COMFY_URL`). NOMAD waits for ComfyUI's own queue to empty (else "GPU busy"), unloads its chat model
+  from Ollama, queues an SDXL workflow that ends in `PreviewImage` (ComfyUI's temp folder, not its output folder), copies
+  the PNG into NOMAD storage (`/app/storage/agent-media`, served at `/api/agent-media/<name>`) and asks ComfyUI to free
+  VRAM afterwards. The image appears in the chat under the answer and is saved with it.
+- `synthesize_audio(text)`: Kokoro (af_heart) with Piper as fallback, in the new `fraymus_voice` container. A player
+  appears under the answer.
+- `analyze_image(image, question?)`: lets a model without vision ask the vision model (`AGENT_VISION_MODEL`, default
+  `qwen3-vl:8b`) about an attached image (`upload:1`, …) or a generated one. With a vision model selected, attached
+  images go straight to it as Ollama's `images` array (as before).
+
+**Chat page.** Every finished answer has a 🔊 Speak button; a "Speak replies" switch reads each new answer aloud. A
+microphone button transcribes speech with faster-whisper small.en and puts the text in the prompt box (live recording
+needs https or localhost; on a plain-http address it opens an audio file picker / recorder instead). Short notes under
+the box say when the chosen model has a small window, cannot use tools (it then chats without the agent loop), or has
+its images looked at by the vision model. Also fixed: `ChatInterface` called `addNotification` without defining it.
+
+**Shared GPU lock.** NOMAD now takes `ai.gpuLockPath` (fraymus-video-studio's protocol: exclusive create, pid on line
+1, holder on line 2, renewed every minute) for each chat turn on the shared card; tools in that turn run inside the
+same hold. If the studio holds it NOMAD waits up to `ai.gpuLockMaxWait` and then answers "GPU busy". NOMAD never
+removes another program's lock, not even a stale one, and only removes its own after checking line 2 is its token. If
+the lock folder is not writable it runs unlocked and logs why. Not locked: chat titles and embeddings outside a turn.
+
+**Context window.** `NOMAD_CONTEXT_OVERRIDES` (`model=tokens,…`) sets a measured window per model. On the RTX 5070
+(12 GB, flash attention, q8_0 KV) qwen3:14b stays 100% on the GPU at 16384 tokens (about 10.4 GB used) and spills to
+the CPU from 20480, so the overlay sets `qwen3:14b=16384`.
+
+**"Continue" returned HTTP 422.** When an answer was cut off while thinking, its saved text was empty; the body parser
+turns `""` into `null`, and the validator rejected the assistant turn ("content must be defined"). The validator now
+accepts `null` content and treats it as `""` (`tests/unit/chat_validator_continue.spec.ts`).
+
+**Containers** (compose.agent-tools.yml): `fraymus_voice` (built from `install/voice`, CPU only, model folders mounted
+read-only, read-only root, no ports) and `fraymus_comfy_relay` (`install/comfy-relay`). WSL2 in NAT mode cannot reach
+Windows loopback and the firewall blocks WSL → host, so the relay is a reverse tunnel: `windows_agent.py` runs on
+Windows, dials out to `127.0.0.1:18188` (the relay's back port, published on WSL loopback only and forwarded to Windows
+loopback by WSL), authenticates with a shared token, and pipes each request to ComfyUI on `127.0.0.1:8188`. The admin
+reaches ComfyUI as `http://fraymus_comfy_relay:8188` on the Docker network. Nothing listens on the LAN.

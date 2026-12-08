@@ -1,21 +1,37 @@
 # Fraymus Ultimate (agent tools): web_search through a self-hosted SearXNG, browse_url through a small page reader
-# (stage 2), and execute_python in a throwaway Docker container. Layer it over the main compose file:
+# (stage 2), execute_python in a throwaway Docker container, and (stage 3) generate_image through this machine's
+# ComfyUI, synthesize_audio / speech-to-text through fraymus_voice, and analyze_image through a vision model.
+# Layer it over the main compose file:
 #
 #   sudo bash install/searxng/setup_searxng.sh            # once: writes /opt/project-nomad/searxng/settings.yml
 #   docker build -t fraymus-browse:stage2 install/browse   # the page reader is built locally, never pulled
-#   docker compose -f /opt/project-nomad/compose.yml -f compose.agent-tools.yml up -d admin searxng browse
+#   docker build -t fraymus-voice:stage3 install/voice
+#   docker build -t fraymus-comfy-relay:stage3 install/comfy-relay
+#   (once) a relay token in /opt/project-nomad/comfy-relay/token, and install/comfy-relay/windows_agent.py running on
+#   Windows with the same token (see CHANGES-OUTPOST.md section 17)
+#   docker compose -f /opt/project-nomad/compose.yml -f compose.agent-tools.yml up -d admin searxng browse voice comfy_relay
 #
 # Neither SearXNG nor the page reader publishes a host port: only containers on the NOMAD Docker network (the admin)
 # can reach them. The page reader refuses private, loopback, link-local, Docker-network and cloud-metadata addresses,
 # checked after DNS and again after every redirect.
 services:
   admin:
-    image: fraymus-ultimate:agent-tools-stage2
+    image: fraymus-ultimate:agent-tools-stage3
     pull_policy: never
     environment:
       - SEARXNG_URL=http://fraymus_searxng:8080
       - PYTHON_SANDBOX_IMAGE=python:3-slim
       - BROWSE_URL=http://fraymus_browse:8080
+      # stage 3: image generation through this machine's ComfyUI (via the relay), speech, vision helper, and the
+      # context window measured for qwen3:14b on this card (largest that stayed 100% in VRAM)
+      - COMFY_URL=http://fraymus_comfy_relay:8188
+      - VOICE_URL=http://fraymus_voice:8080
+      - AGENT_VISION_MODEL=qwen3-vl:8b
+      - NOMAD_CONTEXT_OVERRIDES=qwen3:14b=16384
+    volumes:
+      # stage 3: NOMAD now TAKES the shared GPU lock (fraymus-video-studio's protocol), so this folder is writable;
+      # NOMAD only ever creates and removes its own gpu.lock there
+      - /mnt/d/Models/fraymus:/gpu-lock
 
   searxng:
     image: searxng/searxng:2026.12.6-410179429@sha256:649ac027b32c7175cd21f7dfb52d2aac208a4366d8fdb5df9861320b8c377581
@@ -56,3 +72,56 @@ services:
       - no-new-privileges:true
     mem_limit: 512m
     pids_limit: 64
+
+  # stage 3: Kokoro / Piper / faster-whisper on the CPU, reading the studio's model files read-only
+  voice:
+    image: fraymus-voice:stage3
+    pull_policy: never
+    container_name: fraymus_voice
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    environment:
+      - HF_HUB_OFFLINE=1
+    volumes:
+      - /mnt/d/Models/fraymus-video-studio:/models/studio:ro
+      - /mnt/d/Models/huggingface/hub:/models/hf-hub:ro
+    user: "65534:65534"
+    read_only: true
+    tmpfs:
+      - /tmp:size=96m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 3g
+    cpus: 4
+    pids_limit: 128
+
+  # stage 3: reverse tunnel to ComfyUI on Windows loopback. The front port (8188) is only on the Docker network; the
+  # back port is published on WSL's 127.0.0.1 only, which Windows reaches as 127.0.0.1:18188. Nothing on the LAN.
+  comfy_relay:
+    image: fraymus-comfy-relay:stage3
+    pull_policy: never
+    container_name: fraymus_comfy_relay
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    ports:
+      - "127.0.0.1:18188:9188"
+    volumes:
+      - /opt/project-nomad/comfy-relay/token:/run/relay/token:ro
+    user: "65534:65534"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 128m
+    pids_limit: 32

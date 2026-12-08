@@ -55,6 +55,11 @@ export class RagPipelineService {
     private relevanceJudge: RelevanceJudgeService
   ) {}
 
+  /** Fraymus Ultimate (stage 3): the context window chats with this model get (for the model picker's note). */
+  public windowFor(model: string): Promise<number> {
+    return this.contextWindowService.windowFor(model)
+  }
+
   /** Outpost: the offline library, asked when document search finds nothing. Replaceable in tests. */
   library: Pick<LibrarySearchService, 'ground'> = new LibrarySearchService()
   /** Fraymus Ultimate: place questions answered from the offline maps. Replaceable in tests. */

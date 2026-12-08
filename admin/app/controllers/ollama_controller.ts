@@ -32,12 +32,19 @@ import { SelfDescriptionService } from '#services/self_description_service'
 import logger from '@adonisjs/core/services/logger'
 import { runAgentLoop, type LoopMessage, type ToolEvent } from '../utils/agent_tools/agent_loop.js'
 import {
-  AGENT_TOOL_NAMES,
-  AGENT_TOOL_SCHEMAS,
   agentSystemPrompt,
+  agentToolSchemas,
+  availableToolNames,
   buildAgentTools,
+  type AgentToolDeps,
+  type AgentToolName,
 } from '../utils/agent_tools/registry.js'
+import { artifactMarkdown, MEDIA_NAME_RE, mediaDir, saveMedia } from '../utils/agent_media.js'
+import type { ToolArtifact } from '../utils/agent_tools/agent_loop.js'
+import { readFile } from 'node:fs/promises'
+import nodePath from 'node:path'
 import type { SandboxDocker } from '../utils/agent_tools/python_sandbox.js'
+import type { GpuHold } from '#services/gpu_lock'
 import type { KbChunk, KnowledgeBaseDeps } from '../utils/agent_tools/knowledge_base.js'
 import { LibrarySearchService } from '#services/library_search_service'
 import { defaultResponseReserve } from '../utils/context_budget.js'
@@ -162,7 +169,14 @@ export default class OllamaController {
     ) {
       return response.status(422).send({ message: 'Images require a user message.' })
     }
-    if (normalizedImages.length > 0 && modelCapabilities.vision === 'unsupported') {
+    // Stage 3: a text model with tools on may take images when a vision model is installed: analyze_image asks it.
+    const visionHelper =
+      modelCapabilities.vision === 'supported' ? null : await this._visionHelper()
+    if (
+      normalizedImages.length > 0 &&
+      modelCapabilities.vision === 'unsupported' &&
+      !(visionHelper && (await this._toolsOn(reqData.model)))
+    ) {
       return response.status(422).send({
         message: `The selected model "${reqData.model}" does not support image input.`,
       })
@@ -178,12 +192,15 @@ export default class OllamaController {
     }
 
     let unknownVisionUpstreamRejected = false
+    let gpuHold: GpuHold | null = null
     try {
       // Fraymus Ultimate: if another program holds the shared graphics card (ai.gpuLockPath), wait for it before
       // anything loads a model, and tell a streaming chat why it is slow. Times out with GpuBusyError.
       const gpuWaitAbort = new AbortController()
       response.response.once('close', () => gpuWaitAbort.abort())
-      await this.ollamaService.awaitGpu({
+      // Stage 3: NOMAD now TAKES the lock for the turn (Vaughn: every GPU job goes through it), so a studio render
+      // waits for the chat as the chat waits for a render. Tools that use the card run inside this same hold.
+      gpuHold = await this.ollamaService.holdGpu('nomad-chat', {
         signal: gpuWaitAbort.signal,
         onWait: (state, waitedS) => {
           if (reqData.stream) {
@@ -208,10 +225,16 @@ export default class OllamaController {
       const aboutSelf = asksAboutSelf(askedQuestion)
       // Fraymus Ultimate (agent tools): web_search and execute_python are offered when the model can call tools,
       // the backend is native Ollama, and ai.agentTools is not switched off (unset means on)
-      const toolsEnabled =
-        (await this.ollamaService.getModelInfo(reqData.model)).hasTools === true &&
-        ((await KVStore.getValue('ai.agentTools')) ?? true) !== false &&
-        (await this.ollamaService.isNativeBackend())
+      const toolsEnabled = await this._toolsOn(reqData.model)
+      // Stage 3: which tools this chat gets (image, speech and vision only when their backends are there)
+      const agentSetup = toolsEnabled
+        ? await this._agentSetup(
+            reqData.model,
+            modelCapabilities.vision,
+            normalizedImages,
+            visionHelper
+          )
+        : null
       const trace = await this.ragPipelineService.buildPrompt(reqData.messages, reqData.model, {
         collection: collectionFilter ?? undefined,
         // Fraymus Ultimate: a request to make or calculate something ("a poem about my cat", "17 times 23") gets no
@@ -229,7 +252,7 @@ export default class OllamaController {
         // Fraymus Ultimate: "what can you do?" is answered from what this install has, not from the model's idea of itself
         selfDescription: aboutSelf
           ? await new SelfDescriptionService()
-              .describe(reqData.model, toolsEnabled ? [...AGENT_TOOL_NAMES] : [])
+              .describe(reqData.model, agentSetup ? [...agentSetup.names] : [])
               .catch(() => undefined)
           : undefined,
         placeLookup: (await KVStore.getValue('library.placeAnswers')) ?? true,
@@ -280,17 +303,26 @@ export default class OllamaController {
       // Separate sessionId and the resolved thinking preference from the Ollama request payload —
       // Ollama rejects unknown fields, and `think` is re-derived above (not forwarded raw).
       const { sessionId, think: _thinkPref, ...ollamaRequest } = reqData
-      let upstreamMessages = attachImagesToLatestUserMessage(
-        ollamaRequest.messages,
-        normalizedImages
-      )
+      // Stage 3: a text model never gets the image bytes; it is told they are there and calls analyze_image
+      let upstreamMessages =
+        agentSetup?.vision === 'helper' && normalizedImages.length > 0
+          ? noteUploads(ollamaRequest.messages, normalizedImages.length)
+          : attachImagesToLatestUserMessage(ollamaRequest.messages, normalizedImages)
       if (toolsEnabled) {
         // after the leading system block (NOMAD.md stays first), before the conversation
         const firstNonSystem = upstreamMessages.findIndex((m) => m.role !== 'system')
         const at = firstNonSystem === -1 ? upstreamMessages.length : firstNonSystem
         upstreamMessages = [
           ...upstreamMessages.slice(0, at),
-          { role: 'system', content: agentSystemPrompt() },
+          {
+            role: 'system',
+            content: agentSystemPrompt(new Date(), {
+              tools: agentSetup?.names,
+              vision: agentSetup?.vision,
+              visionModel: agentSetup?.visionModel,
+              uploads: normalizedImages.length,
+            }),
+          },
           ...upstreamMessages.slice(at),
         ] as typeof upstreamMessages
       }
@@ -316,6 +348,8 @@ export default class OllamaController {
         const abortController = new AbortController()
         response.response.on('close', () => abortController.abort())
         let fullContent = ''
+        const artifacts: ToolArtifact[] = []
+        let artifactsShown = 0
         let doneReason: string | undefined
         let completionTokens: number | undefined
         try {
@@ -333,16 +367,27 @@ export default class OllamaController {
           const stream: AsyncIterable<NomadChatStreamChunk | ToolEvent> = toolsEnabled
             ? this._agentStream(
                 streamRequest,
-                await this._kbDeps(ragEnabled, collectionFilter, toolChunks)
+                await this._kbDeps(ragEnabled, collectionFilter, toolChunks),
+                agentSetup!
               )
             : await this.ollamaService.chatStream(streamRequest)
           for await (const item of stream) {
             // Fraymus Ultimate (agent tools): tool activity goes to the client as its own event, never into the answer
             if ('toolEvent' in item) {
+              if (item.toolEvent.artifact) artifacts.push(item.toolEvent.artifact)
               response.response.write(`data: ${JSON.stringify(item)}\n\n`)
               continue
             }
             const chunk = item
+            // Stage 3: images and sounds the tools made go under the answer, before its final chunk
+            if (chunk.done && artifacts.length > artifactsShown) {
+              const md = artifactMarkdown(artifacts.slice(artifactsShown))
+              artifactsShown = artifacts.length
+              fullContent += md
+              response.response.write(
+                `data: ${JSON.stringify({ message: { content: md }, done: false })}\n\n`
+              )
+            }
             // Fraymus Ultimate: what streamed so far was reasoning; the saved answer starts again
             if (chunk.rethink) fullContent = ''
             if (chunk.message?.content) {
@@ -410,6 +455,7 @@ export default class OllamaController {
         if (toolsEnabled) {
           result = await this._agentComplete(
             await this._kbDeps(ragEnabled, collectionFilter, toolChunks),
+            agentSetup!,
             {
               ...ollamaRequest,
               messages: upstreamMessages,
@@ -503,6 +549,8 @@ export default class OllamaController {
         })
       }
       throw error
+    } finally {
+      await gpuHold?.release()
     }
   }
 
@@ -512,7 +560,8 @@ export default class OllamaController {
    */
   private async *_agentStream(
     request: Parameters<OllamaService['chatStream']>[0],
-    knowledgeBase: KnowledgeBaseDeps
+    knowledgeBase: KnowledgeBaseDeps,
+    setup: AgentSetup
   ): AsyncIterable<NomadChatStreamChunk | ToolEvent> {
     const tools = buildAgentTools({
       searxngUrl: process.env.SEARXNG_URL,
@@ -520,12 +569,14 @@ export default class OllamaController {
       sandboxImage: process.env.PYTHON_SANDBOX_IMAGE,
       docker: (this.dockerService.docker as unknown as SandboxDocker) ?? null,
       knowledgeBase,
+      ...setup.deps,
     })
+    const schemas = agentToolSchemas(setup.names)
     // Stage 2: every call is budgeted against the window: system prompts, tool calls, tool results and the tool
     // schemas themselves, counted with this model's calibrated token ratio (qwen3 runs ~2x the plain estimate).
     // Later rounds get a generation cap from what is actually left, not the first round's.
     const ratio = await this.tokenCalibration.ratioFor(request.model).catch(() => 1)
-    const schemaTokens = Math.ceil(estimateTokens(JSON.stringify(AGENT_TOOL_SCHEMAS), ratio) * 1.1)
+    const schemaTokens = Math.ceil(estimateTokens(JSON.stringify(schemas), ratio) * 1.1)
     const estimate = (msgs: Array<{ role: string; content: unknown; tool_calls?: unknown }>) =>
       schemaTokens +
       Math.ceil(
@@ -560,7 +611,7 @@ export default class OllamaController {
           ...request,
           numPredict,
           messages: messages as any,
-          ...(withTools ? { tools: AGENT_TOOL_SCHEMAS } : {}),
+          ...(withTools ? { tools: schemas } : {}),
         })
       },
     }) as AsyncIterable<NomadChatStreamChunk | ToolEvent>
@@ -613,9 +664,103 @@ export default class OllamaController {
     }
   }
 
+  /** Tools on for this model: it can call tools, the backend is native Ollama, and ai.agentTools is not off. */
+  private async _toolsOn(model: string): Promise<boolean> {
+    const info = await this.ollamaService.getModelInfo(model)
+    return (
+      info.hasTools === true &&
+      ((await KVStore.getValue('ai.agentTools')) ?? true) !== false &&
+      (await this.ollamaService.isNativeBackend())
+    )
+  }
+
+  /** Stage 3: the installed vision model analyze_image uses (AGENT_VISION_MODEL, default qwen3-vl:8b), or null. */
+  private async _visionHelper(): Promise<string | null> {
+    const name = (process.env.AGENT_VISION_MODEL ?? 'qwen3-vl:8b').trim()
+    if (!name) return null
+    try {
+      const installed = await this.ollamaService.getModels()
+      if (!installed.some((m) => m.name === name)) return null
+      const caps = await this.ollamaService.getModelCapabilities(name)
+      return caps.vision === 'supported' ? name : null
+    } catch {
+      return null
+    }
+  }
+
+  /**
+   * Stage 3: the tools this chat gets. generate_image when COMFY_URL is set, synthesize_audio when VOICE_URL is set,
+   * analyze_image when the chosen model is text-only and a vision model is installed. Each tool reports
+   * "unavailable" itself if its backend is down at the moment of the call.
+   */
+  private async _agentSetup(
+    chatModel: string,
+    selectedVision: string,
+    images: NormalizedChatImage[],
+    visionHelper: string | null
+  ): Promise<AgentSetup> {
+    const deps: Pick<AgentToolDeps, 'image' | 'speech' | 'vision'> = {}
+    if (process.env.COMFY_URL) {
+      deps.image = {
+        baseUrl: process.env.COMFY_URL,
+        checkpoint: process.env.COMFY_CHECKPOINT || undefined,
+        save: (png) => saveMedia(png, 'png'),
+        // this chat's model off the card so SDXL fits (12 GB holds one or the other); it reloads for the answer
+        unloadOllama: () => this.ollamaService.unloadModel(chatModel),
+      }
+    }
+    if (process.env.VOICE_URL) {
+      deps.speech = { baseUrl: process.env.VOICE_URL, save: (wav) => saveMedia(wav, 'wav') }
+    }
+    let vision: AgentSetup['vision'] = selectedVision === 'supported' ? 'direct' : 'none'
+    if (vision === 'none' && visionHelper) {
+      vision = 'helper'
+      deps.vision = {
+        visionModel: visionHelper,
+        uploads: images.map((i) => i.dataUrl.replace(/^data:[^;]+;base64,/, '')),
+        loadMedia: async (url) => {
+          const name = url.split('/').pop() ?? ''
+          if (!MEDIA_NAME_RE.test(name) || name.endsWith('.wav')) return null
+          const buf = await readFile(nodePath.join(mediaDir(), name))
+          return buf.toString('base64')
+        },
+        ask: async (model, question, imagesB64, signal) => {
+          const r = await this.ollamaService.chat({
+            model,
+            messages: [
+              {
+                role: 'user',
+                content: [
+                  { type: 'text', text: question },
+                  ...imagesB64.map((b) => ({
+                    type: 'image_url' as const,
+                    image_url: { url: `data:image/png;base64,${b}` },
+                  })),
+                ],
+              },
+            ],
+            think: false,
+            thinkingCapable: true,
+            numCtx: 8192,
+            numPredict: 1024,
+            signal,
+          })
+          return r.message.content
+        },
+      }
+    }
+    return {
+      names: availableToolNames(deps),
+      deps,
+      vision,
+      visionModel: vision === 'helper' ? visionHelper! : undefined,
+    }
+  }
+
   /** Fraymus Ultimate (agent tools): the non-streaming chat, collected from the same loop. */
   private async _agentComplete(
     knowledgeBase: KnowledgeBaseDeps,
+    setup: AgentSetup,
     request: Parameters<OllamaService['chatStream']>[0]
   ) {
     let content = ''
@@ -623,9 +768,11 @@ export default class OllamaController {
     let usage: NomadChatUsage | undefined
     let doneReason: string | undefined
     const tools: ToolEvent['toolEvent'][] = []
-    for await (const item of this._agentStream(request, knowledgeBase)) {
+    const artifacts: ToolArtifact[] = []
+    for await (const item of this._agentStream(request, knowledgeBase, setup)) {
       if ('toolEvent' in item) {
         tools.push(item.toolEvent)
+        if (item.toolEvent.artifact) artifacts.push(item.toolEvent.artifact)
         continue
       }
       if (item.rethink) content = ''
@@ -634,6 +781,7 @@ export default class OllamaController {
       if (item.usage) usage = item.usage
       if (item.done_reason) doneReason = item.done_reason
     }
+    content += artifactMarkdown(artifacts)
     return {
       message: { content, thinking: thinking || undefined },
       done: true,
@@ -895,6 +1043,34 @@ export default class OllamaController {
     }
   }
 
+  /**
+   * Fraymus Ultimate (stage 3): what the chat page tells the user about the chosen model: its context window on this
+   * machine, and whether it can use the agent tools (a model without the tools capability chats without them).
+   */
+  async modelNotes({ request }: HttpContext) {
+    const model = String(request.input('model', '') ?? '').trim()
+    if (!model)
+      return { model, contextWindow: null, tools: false, toolsEnabled: false, imagesVia: null }
+    const [info, contextWindow, toolsEnabled] = await Promise.all([
+      this.ollamaService
+        .getModelInfo(model)
+        .catch(() => ({ hasTools: false }) as { hasTools?: boolean }),
+      this.ragPipelineService.windowFor(model).catch(() => null),
+      this._toolsOn(model).catch(() => false),
+    ])
+    const caps = await this.ollamaService
+      .getModelCapabilities(model)
+      .catch(() => ({ vision: 'unknown' }) as { vision: string })
+    return {
+      model,
+      contextWindow,
+      tools: info.hasTools === true,
+      toolsEnabled,
+      imagesVia: toolsEnabled && caps.vision !== 'supported' ? await this._visionHelper() : null,
+      agentToolsSetting: ((await KVStore.getValue('ai.agentTools')) ?? true) !== false,
+    }
+  }
+
   async installedModels({}: HttpContext) {
     const models = await this.ollamaService.getModels()
     // Enrich from backend-reported capabilities; never guess from model names.
@@ -903,4 +1079,28 @@ export default class OllamaController {
     )
     return models.map((m, i) => ({ ...m, ...capabilities[i] }))
   }
+}
+
+/** Stage 3: what one chat's tool loop gets. */
+type AgentSetup = {
+  names: AgentToolName[]
+  deps: Pick<AgentToolDeps, 'image' | 'speech' | 'vision'>
+  vision: 'direct' | 'helper' | 'none'
+  visionModel?: string
+}
+
+/** Stage 3: tell a text model which images came with the latest user message (it reaches them via analyze_image). */
+function noteUploads<T extends { role: string; content: unknown }>(
+  messages: T[],
+  count: number
+): T[] {
+  const out = [...messages]
+  for (let i = out.length - 1; i >= 0; i--) {
+    if (out[i].role === 'user' && typeof out[i].content === 'string') {
+      const refs = Array.from({ length: count }, (_, k) => `upload:${k + 1}`).join(', ')
+      out[i] = { ...out[i], content: `${out[i].content}\n\n[Attached image(s): ${refs}]` }
+      break
+    }
+  }
+  return out
 }

@@ -43,7 +43,11 @@ export type ToolResult = {
   content: string
   /** One line for the user, shown in the activity panel. */
   summary: string
+  /** Stage 3: a file the tool made (an image, a sound) that the chat shows under the answer. */
+  artifact?: ToolArtifact
 }
+
+export type ToolArtifact = { kind: 'image' | 'audio'; url: string; alt?: string }
 
 export type ToolHandler = (
   args: Record<string, unknown>,
@@ -57,6 +61,7 @@ export type ToolEvent = {
     name: string
     summary: string
     ok?: boolean
+    artifact?: ToolArtifact
   }
 }
 
@@ -205,6 +210,7 @@ export async function* runAgentLoop(opts: AgentLoopOptions): AsyncGenerator<Loop
           name,
           ok: result.ok,
           summary: result.summary,
+          ...(result.artifact ? { artifact: result.artifact } : {}),
         },
       }
       messages.push({

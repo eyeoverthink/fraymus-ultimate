@@ -1,4 +1,11 @@
-import { IconPhoto, IconSend, IconWand, IconX } from '@tabler/icons-react'
+import {
+  IconMicrophone,
+  IconPhoto,
+  IconPlayerStopFilled,
+  IconSend,
+  IconWand,
+  IconX,
+} from '@tabler/icons-react'
 import { useState, useRef, useEffect } from 'react'
 import classNames from '~/lib/classNames'
 import { ChatImageAttachment, ChatMessage } from '../../../types/chat'
@@ -9,6 +16,8 @@ import BouncingDots from '../BouncingDots'
 import { usePage } from '@inertiajs/react'
 import InfoTooltip from '../InfoTooltip'
 import { visionAttachmentGuidance } from '../../lib/vision_guidance'
+import { canRecord, speak, transcribe } from '../../lib/voice'
+import { useNotifications } from '~/context/NotificationContext'
 
 interface ChatInterfaceProps {
   messages: ChatMessage[]
@@ -20,6 +29,8 @@ interface ChatInterfaceProps {
   chatSuggestions?: string[]
   chatSuggestionsEnabled?: boolean
   chatSuggestionsLoading?: boolean
+  /** Fraymus Ultimate (stage 3): short notes about the chosen model (small window, no tools, images via a helper) */
+  modelNotes?: string[]
 }
 
 // Sent as an ordinary turn, so it goes through retrieval, budgeting and
@@ -40,14 +51,101 @@ export default function ChatInterface({
   chatSuggestions = [],
   chatSuggestionsEnabled = false,
   chatSuggestionsLoading = false,
+  modelNotes = [],
 }: ChatInterfaceProps) {
   const { aiAssistantName } = usePage<{ aiAssistantName: string }>().props
+  // Fraymus Ultimate (stage 3): addNotification was used here but never defined (a ReferenceError on a bad image)
+  const { addNotification } = useNotifications()
   const [input, setInput] = useState('')
   const [images, setImages] = useState<ChatImageAttachment[]>([])
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const imageInputRef = useRef<HTMLInputElement>(null)
   const previewUrlsRef = useRef<Set<string>>(new Set())
+  // Fraymus Ultimate (stage 3): microphone (speech to text) and "speak replies"
+  const audioInputRef = useRef<HTMLInputElement>(null)
+  const recorderRef = useRef<MediaRecorder | null>(null)
+  const [recording, setRecording] = useState(false)
+  const [transcribing, setTranscribing] = useState(false)
+  const [speakReplies, setSpeakReplies] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('nomad.speakReplies') === 'true'
+    } catch {
+      return false
+    }
+  })
+  const lastSpokenRef = useRef<string | null>(null)
+
+  const addTranscript = async (blob: Blob, filename: string) => {
+    setTranscribing(true)
+    try {
+      const text = (await transcribe(blob, filename)).trim()
+      if (text) {
+        setInput((cur) => (cur ? `${cur} ${text}` : text))
+        setTimeout(() => textareaRef.current?.focus(), 0)
+      } else {
+        addNotification({ type: 'error', message: 'No speech was recognised.' })
+      }
+    } catch (err) {
+      addNotification({ type: 'error', message: (err as Error).message })
+    } finally {
+      setTranscribing(false)
+    }
+  }
+
+  const toggleMic = async () => {
+    if (recording) {
+      recorderRef.current?.stop()
+      return
+    }
+    if (!canRecord()) {
+      // plain-http page: the browser will not open the microphone, so pick or capture an audio file instead
+      audioInputRef.current?.click()
+      return
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+      const rec = new MediaRecorder(stream)
+      const parts: Blob[] = []
+      rec.ondataavailable = (e) => e.data.size && parts.push(e.data)
+      rec.onstop = () => {
+        stream.getTracks().forEach((t) => t.stop())
+        setRecording(false)
+        const type = rec.mimeType || 'audio/webm'
+        void addTranscript(
+          new Blob(parts, { type }),
+          type.includes('ogg') ? 'speech.ogg' : 'speech.webm'
+        )
+      }
+      recorderRef.current = rec
+      rec.start()
+      setRecording(true)
+    } catch (err) {
+      addNotification({
+        type: 'error',
+        message: `Microphone unavailable: ${(err as Error).message}`,
+      })
+    }
+  }
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('nomad.speakReplies', String(speakReplies))
+    } catch {}
+  }, [speakReplies])
+
+  // speak each finished reply once, when "Speak replies" is on
+  useEffect(() => {
+    const last = messages[messages.length - 1]
+    if (!last || last.role !== 'assistant' || last.isStreaming || isLoading) return
+    if (lastSpokenRef.current === null) {
+      lastSpokenRef.current = last.id // do not read out old history on page load
+      return
+    }
+    if (!speakReplies || lastSpokenRef.current === last.id) return
+    lastSpokenRef.current = last.id
+    speak(last.content).catch((err) => addNotification({ type: 'error', message: err.message }))
+  }, [messages, isLoading, speakReplies])
 
   useEffect(
     () => () => {
@@ -96,7 +194,10 @@ export default function ChatInterface({
 
     const availableSlots = MAX_VISION_IMAGES - images.length
     if (availableSlots <= 0) {
-      addNotification({ type: 'error', message: `You can attach up to ${MAX_VISION_IMAGES} images.` })
+      addNotification({
+        type: 'error',
+        message: `You can attach up to ${MAX_VISION_IMAGES} images.`,
+      })
       return
     }
 
@@ -247,7 +348,11 @@ export default function ChatInterface({
                 key={image.id}
                 className="relative h-20 w-20 overflow-hidden rounded-lg border border-border-default bg-surface-secondary"
               >
-                <img src={image.previewUrl} alt={image.name} className="h-full w-full object-cover" />
+                <img
+                  src={image.previewUrl}
+                  alt={image.name}
+                  className="h-full w-full object-cover"
+                />
                 <button
                   type="button"
                   onClick={() => removeImage(image)}
@@ -261,7 +366,57 @@ export default function ChatInterface({
             ))}
           </div>
         )}
+        {modelNotes.length > 0 && (
+          <div className="mb-2 space-y-0.5 text-xs text-text-secondary" aria-live="polite">
+            {modelNotes.map((note) => (
+              <p key={note}>{note}</p>
+            ))}
+          </div>
+        )}
         <form onSubmit={handleSubmit} className="flex gap-3 items-end">
+          <input
+            ref={audioInputRef}
+            type="file"
+            accept="audio/*"
+            capture
+            className="hidden"
+            onChange={(e) => {
+              const file = e.target.files?.[0]
+              e.target.value = ''
+              if (file) void addTranscript(file, file.name)
+            }}
+          />
+          <div className="mb-2 flex items-center">
+            <button
+              type="button"
+              onClick={toggleMic}
+              disabled={isLoading || transcribing}
+              className={classNames(
+                'p-3 rounded-lg transition-colors flex-shrink-0',
+                recording
+                  ? 'bg-red-600 text-white'
+                  : isLoading || transcribing
+                    ? 'bg-border-default text-text-muted cursor-not-allowed'
+                    : 'border border-border-default text-text-secondary hover:bg-surface-secondary'
+              )}
+              aria-label={recording ? 'Stop recording' : 'Dictate with the microphone'}
+              title={
+                canRecord()
+                  ? recording
+                    ? 'Stop and transcribe'
+                    : 'Dictate (speech to text, on this server)'
+                  : 'Choose or record an audio file to transcribe (live recording needs https or localhost)'
+              }
+            >
+              {transcribing ? (
+                <div className="h-6 w-6 border-2 border-current border-t-transparent rounded-full animate-spin" />
+              ) : recording ? (
+                <IconPlayerStopFilled className="h-6 w-6" aria-hidden="true" />
+              ) : (
+                <IconMicrophone className="h-6 w-6" aria-hidden="true" />
+              )}
+            </button>
+          </div>
           <input
             ref={imageInputRef}
             type="file"
@@ -295,9 +450,7 @@ export default function ChatInterface({
               <InfoTooltip
                 position="top"
                 align="left"
-                text={
-                  visionAttachmentGuidance(visionCapability)
-                }
+                text={visionAttachmentGuidance(visionCapability)}
               />
             )}
           </div>
@@ -331,9 +484,17 @@ export default function ChatInterface({
             )}
           </button>
         </form>
-        <p className="mt-2 text-xs text-text-muted" aria-live="polite">
-          {visionAttachmentGuidance(visionCapability)}
-        </p>
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-text-muted">
+          <p aria-live="polite">{visionAttachmentGuidance(visionCapability)}</p>
+          <label className="flex items-center gap-1.5 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={speakReplies}
+              onChange={(e) => setSpeakReplies(e.target.checked)}
+            />
+            Speak replies
+          </label>
+        </div>
       </div>
     </div>
   )

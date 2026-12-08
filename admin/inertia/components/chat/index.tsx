@@ -148,15 +148,55 @@ export default function Chat({
       try {
         const stored = localStorage.getItem(`nomad:thinking:${m.name}`)
         if (stored !== null) next[m.name] = stored === 'true'
-      } catch { }
+      } catch {}
     }
     setThinkingOverrides(next)
   }, [installedModels])
 
   const selectedModelSupportsThinking =
     installedModels.find((m) => m.name === selectedModel)?.thinking === true
-  const selectedModelVisionCapability =
+  const baseVisionCapability =
     installedModels.find((m) => m.name === selectedModel)?.vision ?? 'unknown'
+
+  // Fraymus Ultimate (stage 3): what to tell the user about the chosen model (window, tools, images via a helper)
+  const { data: modelNotes } = useQuery({
+    queryKey: ['modelNotes', selectedModel],
+    enabled: !!selectedModel,
+    staleTime: 60_000,
+    queryFn: async () => {
+      const res = await fetch(`/api/ollama/model-notes?model=${encodeURIComponent(selectedModel)}`)
+      if (!res.ok) return null
+      return (await res.json()) as {
+        contextWindow: number | null
+        tools: boolean
+        toolsEnabled: boolean
+        agentToolsSetting: boolean
+        imagesVia: string | null
+      }
+    },
+  })
+  const selectedModelVisionCapability =
+    modelNotes?.imagesVia && baseVisionCapability !== 'supported'
+      ? 'supported'
+      : baseVisionCapability
+  const modelNoteLines: string[] = []
+  if (modelNotes) {
+    if (modelNotes.agentToolsSetting && !modelNotes.tools) {
+      modelNoteLines.push(
+        "This model can't call tools, so it chats without web search, images, speech or the code sandbox."
+      )
+    }
+    if (modelNotes.contextWindow && modelNotes.contextWindow <= 4096) {
+      modelNoteLines.push(
+        `This model gets a ${Math.round(modelNotes.contextWindow / 1024)}K context window on this machine: long answers and tool results get cut short. qwen3:14b has 16K.`
+      )
+    }
+    if (modelNotes.imagesVia && baseVisionCapability !== 'supported') {
+      modelNoteLines.push(
+        `Images you attach are looked at by ${modelNotes.imagesVia} (analyze_image).`
+      )
+    }
+  }
 
   // Effective thinking preference for a model: explicit override wins, else the global default.
   const effectiveThinking = useCallback(
@@ -169,7 +209,7 @@ export default function Chat({
     setThinkingOverrides((prev) => ({ ...prev, [model]: value }))
     try {
       localStorage.setItem(`nomad:thinking:${model}`, String(value))
-    } catch { }
+    } catch {}
   }, [])
 
   const { data: chatSuggestions, isLoading: chatSuggestionsLoading } = useQuery<string[]>({
@@ -460,7 +500,8 @@ export default function Chat({
               model: selectedModel || 'llama3.2',
               messages: chatMessages,
               stream: true,
-              sessionId: sessionId ? Number(sessionId) : undefined, think: effectiveThinking(selectedModel),
+              sessionId: sessionId ? Number(sessionId) : undefined,
+              think: effectiveThinking(selectedModel),
               collection: collectionFilter || undefined,
               images: images.map((image) => image.file),
             },
@@ -499,13 +540,13 @@ export default function Chat({
                   prev.map((m) =>
                     m.id === assistantMsgId
                       ? {
-                        ...m,
-                        content: m.content + chunkContent,
-                        thinking: (m.thinking ?? '') + chunkThinking,
-                        isStreaming: !done,
-                        isThinking: isThinkingPhase,
-                        thinkingDuration: thinkingDuration ?? undefined,
-                      }
+                          ...m,
+                          content: m.content + chunkContent,
+                          thinking: (m.thinking ?? '') + chunkThinking,
+                          isStreaming: !done,
+                          isThinking: isThinkingPhase,
+                          thinkingDuration: thinkingDuration ?? undefined,
+                        }
                       : m
                   )
                 )
@@ -534,7 +575,12 @@ export default function Chat({
               setMessages((prev) =>
                 prev.map((m) =>
                   m.id === assistantMsgId
-                    ? { ...m, thinking: (m.thinking ?? '') + m.content, content: '', isThinking: true }
+                    ? {
+                        ...m,
+                        thinking: (m.thinking ?? '') + m.content,
+                        content: '',
+                        isThinking: true,
+                      }
                     : m
                 )
               )
@@ -589,7 +635,17 @@ export default function Chat({
         })
       }
     },
-    [activeSessionId, messages, selectedModel, collectionFilter, chatMutation, queryClient, streamingEnabled, effectiveThinking, abortCurrentStream]
+    [
+      activeSessionId,
+      messages,
+      selectedModel,
+      collectionFilter,
+      chatMutation,
+      queryClient,
+      streamingEnabled,
+      effectiveThinking,
+      abortCurrentStream,
+    ]
   )
 
   return (
@@ -678,7 +734,9 @@ export default function Chat({
                   >
                     <option value="">All</option>
                     {knownCollections.map((c) => (
-                      <option key={c} value={c}>{c}</option>
+                      <option key={c} value={c}>
+                        {c}
+                      </option>
                     ))}
                   </select>
                 </div>
@@ -760,6 +818,7 @@ export default function Chat({
             chatSuggestions={chatSuggestions}
             chatSuggestionsEnabled={suggestionsEnabled}
             chatSuggestionsLoading={chatSuggestionsLoading}
+            modelNotes={modelNoteLines}
           />
         </div>
       </div>
