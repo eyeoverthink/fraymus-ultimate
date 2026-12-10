@@ -180,7 +180,7 @@ export default function Duet() {
   return (
     <AppLayout compact>
       <div className="mx-auto grid max-w-6xl gap-4 p-4 md:grid-cols-[1fr_300px]">
-        <section className="flex min-h-[70vh] flex-col rounded border border-desert-green bg-white/60">
+        <section className="flex min-h-[70vh] flex-col rounded border border-desert-green bg-surface-primary text-text-primary">
           <header className="border-b border-desert-green p-3">
             <h2 className="text-xl font-bold text-desert-green">Duet</h2>
             <p className="text-sm text-text-secondary">
@@ -200,12 +200,12 @@ export default function Duet() {
                       (m.role === 'user'
                         ? 'bg-desert-green text-white'
                         : m.kind === 'alert'
-                          ? 'border border-amber-500 bg-amber-50'
+                          ? 'border border-amber-500 bg-amber-50 text-gray-900'
                           : m.kind === 'approval'
-                            ? 'border border-red-500 bg-red-50'
+                            ? 'border border-red-500 bg-red-50 text-gray-900'
                             : m.kind === 'progress' || m.kind === 'job'
-                              ? 'bg-gray-100 text-sm'
-                              : 'bg-white')
+                              ? 'bg-surface-secondary text-sm text-text-primary'
+                              : 'border border-desert-green-light bg-surface-elevated text-text-primary')
                     }
                   >
                     {m.watcher && (
