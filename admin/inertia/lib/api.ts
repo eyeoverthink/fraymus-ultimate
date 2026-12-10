@@ -558,7 +558,7 @@ class API {
                 ? `\n🔧 ${t.summary}\n`
                 : t.phase === 'note'
                   ? `ℹ️ ${t.summary}\n`
-                  : `${t.ok === false ? '⚠️' : '✅'} ${t.name}: ${t.summary}\n`
+                  : `${t.ok === false ? '⚠️' : '✓'} ${t.name}: ${t.summary}\n`
             onChunk('', line, false)
             continue
           }

@@ -264,7 +264,7 @@ export class DuetEngine {
               role: 'duet',
               kind: 'progress',
               jobId: id,
-              text: `Step ${rounds + t.round}: ${t.ok === false ? '⚠️' : '✅'} ${t.name}: ${t.summary}`,
+              text: `Step ${rounds + t.round}: ${t.ok === false ? '⚠️' : '✓'} ${t.name}: ${t.summary}`,
             })
           }
           continue

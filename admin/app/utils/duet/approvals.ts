@@ -84,7 +84,7 @@ export async function decideApproval(
     kind: 'text',
     approvalId: id,
     jobId: decided.jobId,
-    text: `${decided.status === 'approved' ? '✅ Approved' : decided.status === 'denied' ? '⛔ Denied' : '⌛ Expired (denied)'}: ${decided.tool}. Receipt ${sha.slice(0, 16)}`,
+    text: `${decided.status === 'approved' ? '✓ Approved' : decided.status === 'denied' ? '⛔ Denied' : '⌛ Expired (denied)'}: ${decided.tool}. Receipt ${sha.slice(0, 16)}`,
   })
   return { ok: true, status: decided.status }
 }
