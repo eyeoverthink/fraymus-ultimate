@@ -37,7 +37,7 @@ type Job = {
 type Watcher = { name: string; label: string; enabled: boolean; lastRun: string | null }
 
 const SETTINGS: Array<[string, string, 'bool' | 'text']> = [
-  ['duet.enabled', 'Duet on', 'bool'],
+  ['duet.enabled', 'Duet on (watchers; background jobs always run)', 'bool'],
   ['duet.allowWeb', 'Use web search when online', 'bool'],
   ['duet.model', 'Model (empty = qwen3:14b / last chat model)', 'text'],
   ['duet.intervalMin', 'Check every (minutes, default 5)', 'text'],

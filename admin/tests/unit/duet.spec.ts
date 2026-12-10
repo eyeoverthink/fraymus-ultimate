@@ -365,6 +365,21 @@ test('engine job: a high-risk call waits for approval without holding the GPU lo
   await t.done()
 })
 
+test('engine tick: with Duet off, watchers stay quiet but queued background jobs still run', async () => {
+  const t = await tmp()
+  const { deps, calls } = fakeDeps(t, { 'duet.watch.mqtt': true }, [{ content: 'Ran with Duet off.' }])
+  const e = new DuetEngine(deps)
+  const job = await e.userMessage('run while off', true)
+  const out = await e.tick()
+  assert.deepEqual(out, {}, 'no watcher ran')
+  for (let i = 0; i < 100 && (await t.store.jobs())[job.id].status !== 'done'; i++) {
+    await new Promise((r) => setTimeout(r, 20))
+  }
+  assert.equal((await t.store.jobs())[job.id].status, 'done')
+  assert.equal(calls.model, 1, 'only the job called the model')
+  await t.done()
+})
+
 test('notify: off without URL/topic, posts to ntfy when set', async () => {
   assert.equal(await pushNotification('x', { url: undefined, topic: 't' }), 'off')
   assert.equal(await pushNotification('x', { url: 'http://n', topic: 'bad topic' }), 'off')

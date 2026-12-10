@@ -1,7 +1,8 @@
 /**
  * Fraymus Ultimate (stage 5, Duet): wires the Duet engine to NOMAD — the local Ollama (through the shared GPU lock),
  * the agent tools, the knowledge base, Docker, MQTT, MCP and the settings — and runs the scheduler.
- * Nothing runs unless the `duet.enabled` setting is on; it is checked on every tick.
+ * Watchers and proactive posts run only while the `duet.enabled` setting is on (checked on every tick); background
+ * jobs the user asked for run either way.
  */
 import app from '@adonisjs/core/services/app'
 import logger from '@adonisjs/core/services/logger'

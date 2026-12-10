@@ -372,12 +372,15 @@ export class DuetEngine {
     return 'posted'
   }
 
-  /** One scheduler tick: expire approvals, run due watchers, run queued jobs. */
+  /**
+   * One scheduler tick: expire approvals, run due watchers, run queued jobs. "Duet on" (`duet.enabled`) gates only the
+   * watchers and their proactive posts; background jobs the user asked for always run, including ones resumed after a
+   * restart.
+   */
   async tick(now = new Date()): Promise<Record<string, WatchOutcome>> {
     const out: Record<string, WatchOutcome> = {}
     await expireApprovals(this.d.store, this.d.receiptsDir)
-    if (!(await this.enabled())) return out
-    if (!this.watching) {
+    if ((await this.enabled()) && !this.watching) {
       this.watching = true
       try {
         const intervalMs = num(await this.d.setting('duet.intervalMin'), 5) * 60_000
