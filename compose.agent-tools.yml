@@ -238,6 +238,47 @@ services:
     mem_limit: 64m
     pids_limit: 32
 
+  # HTTP Lab (FraymusBrainy): zero-dependency MCP server (POST /mcp) + panel (/). Token and allowlist live in
+  # /opt/http-lab/.env (mode 600). Only on fraymus_agent (alias httplab), so the sandbox reaches it by name; published on
+  # 8787 so Windows / the phone can use it, and nomad_admin reaches it at http://host.docker.internal:8787/mcp.
+  httplab:
+    image: node:22-alpine
+    container_name: fraymus_httplab
+    restart: unless-stopped
+    command: ["node", "/app/server.mjs"]
+    env_file:
+      - /opt/http-lab/.env
+    environment:
+      - HTTP_LAB_PORT=8787
+      - HTTP_LAB_HOST=0.0.0.0
+      - HTTP_LAB_RECEIPTS=/data/receipts.jsonl
+    volumes:
+      - /opt/http-lab/app:/app:ro
+      - /opt/http-lab/data:/data
+    ports:
+      - "8787:8787"
+    networks:
+      agent_sandbox:
+        aliases: [httplab]
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "2"
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 256m
+    pids_limit: 64
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8787/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
 networks:
   # created when the mqtt service starts; AGENT_SANDBOX_NETWORK=fraymus_agent puts sandbox containers on it
   agent_sandbox:
