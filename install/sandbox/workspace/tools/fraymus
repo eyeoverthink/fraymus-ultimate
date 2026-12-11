@@ -1,0 +1,65 @@
+#!/usr/bin/env python3
+"""fraymus — FRAYMUS Mirror CLI (Synapse). Mirror, not copy: no Unsloth code copied.
+
+  fraymus start <claude|codex|vscode|opencode|hermes|openclaw> --model <active> [--base-url URL]
+        prints the OpenAI-compatible config to export for that agent; logs a correlation UUID + SHA-256 receipt
+  fraymus serve -H HOST [--password P] [--tunnel cloudflare] [--disable-tools]
+        remote exposure guard: refuses LAN (-H 0.0.0.0) or a tunnel without a password (>= 12 chars), and always
+        forces --disable-tools when public. Validation only: it does not open ports from the sandbox.
+Base URL default: $FRAYMUS_API_BASE or http://localhost:8085/v1 (the admin's published port on fraymus-home).
+"""
+import argparse, hashlib, json, os, re, sys, uuid
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import receipts  # noqa: E402
+
+AGENTS = ["claude", "codex", "vscode", "opencode", "hermes", "openclaw"]
+LOOPBACK = re.compile(r"^(127\.\d+\.\d+\.\d+|localhost|::1)$", re.I)
+
+
+def start(a):
+    base = a.base_url or os.environ.get("FRAYMUS_API_BASE", "http://localhost:8085/v1")
+    cid = str(uuid.uuid4())
+    env = {"OPENAI_BASE_URL": base, "OPENAI_API_KEY": "fraymus-local", "OPENAI_MODEL": a.model}
+    launch = {
+        "claude": "claude   # needs an Anthropic-compatible proxy in front of the OpenAI endpoint (not included)",
+        "codex": f"codex -c model_provider=fraymus -c model_providers.fraymus.base_url={base} -c model_providers.fraymus.env_key=OPENAI_API_KEY -m {a.model}",
+        "vscode": f"code .   # Continue/OpenAI-compatible extension: apiBase {base}, model {a.model}",
+        "opencode": f"opencode --model fraymus/{a.model}   # provider fraymus, @ai-sdk/openai-compatible, baseURL {base}",
+        "hermes": "hermes", "openclaw": "openclaw",
+    }[a.agent]
+    r = receipts.append("mirror:synapse:connect", inputs=[f"{a.agent} {a.model}"], outputs=[json.dumps(env, sort_keys=True)],
+                        note=f"fraymus start {a.agent}", meta={"correlation": cid, "agent": a.agent})
+    for k, v in env.items():
+        print(f"export {k}={v}")
+    print(f"# launch: {launch}")
+    print(f"# correlation {cid} receipt {r['hash']}")
+
+
+def serve(a):
+    public = bool(a.tunnel) or not LOOPBACK.match(a.host)
+    if public and not (a.password and len(a.password) >= 12):
+        r = receipts.append("mirror:synapse:remote_refused", inputs=[json.dumps({"host": a.host, "tunnel": a.tunnel})], note="no password")
+        print(f"REFUSED: exposing {'a ' + a.tunnel + ' tunnel' if a.tunnel else '-H ' + a.host} needs --password (>= 12 chars). receipt {r['hash']}")
+        return 2
+    disable = True if public else a.disable_tools
+    pw = hashlib.sha256(a.password.encode()).hexdigest() if a.password else None
+    r = receipts.append("mirror:synapse:remote_allowed", inputs=[json.dumps({"host": a.host, "tunnel": a.tunnel})], note="validated",
+                        meta={"public": public, "disable_tools": disable})
+    print(json.dumps({"allowed": True, "public": public, "disable_tools": disable, "password_sha256": pw, "receipt": r["hash"],
+                      "note": "validation only; the sandbox cannot open LAN ports"}))
+    return 0
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="op", required=True)
+    s = sub.add_parser("start"); s.add_argument("agent", choices=AGENTS); s.add_argument("--model", required=True); s.add_argument("--base-url")
+    v = sub.add_parser("serve"); v.add_argument("-H", "--host", default="127.0.0.1"); v.add_argument("--password")
+    v.add_argument("--tunnel", choices=["cloudflare"]); v.add_argument("--disable-tools", action="store_true")
+    a = ap.parse_args(argv)
+    return start(a) or 0 if a.op == "start" else serve(a)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

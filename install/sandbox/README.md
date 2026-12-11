@@ -24,3 +24,12 @@ Secrets (never committed, never printed): /root/fraymus-workspace/.secrets/gh_to
 
 The skill format and the @mention / read_skill / AGENTS.md / tool-healing behavior follow Unsloth Studio's documented
 behavior (Scott-Studio fork); the code here is an independent implementation, not copied (Studio is AGPL-3.0).
+
+## FRAYMUS Unsloth Mirror (09)
+Mirror, not copy: no Unsloth code copied; training speed claims are Unsloth's, not verified here.
+Admin panel `/mirror` (Synapse Endpoint Bar, Command & Chat Canvas, Live Telemetry Rail); API `/api/mirror/*`;
+OpenAI-compatible `/v1/models` and `/v1/chat/completions` proxied to the local Ollama (503 NOT CONNECTED when it is down).
+Every skill call goes through `tool_dispatcher.ts`: a signed PermissionGrant (read/write/network/exec/browser/gpu/remote),
+a 2-turn dedup guard, self-heal (max 3) and a ToolReceipt in the shared `receipts/chain.jsonl`.
+Sandbox CLI `fraymus start <claude|codex|vscode|opencode|hermes|openclaw> --model <id>` and `fraymus serve` (remote guard).
+Trainer: NOT CONNECTED (train jobs queue behind the 008-G evidence gate; export writes a manifest only, no weights).

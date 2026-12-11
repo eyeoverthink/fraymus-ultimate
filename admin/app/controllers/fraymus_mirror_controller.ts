@@ -1,0 +1,97 @@
+/**
+ * FRAYMUS Unsloth Mirror — HTTP surface. Mirror, not copy: no Unsloth code copied; training speed claims are
+ * Unsloth's, not verified here.
+ *   GET  /mirror                         the 3-surface panel (endpoint bar, command canvas, telemetry drawer)
+ *   GET  /api/mirror/status              active model, backend CONNECTED / NOT CONNECTED, train queue, chain state
+ *   GET  /api/mirror/skills              the 12 skill namespaces and their required scopes
+ *   POST /api/mirror/grant               operator approval: a signed PermissionGrant for the chosen scopes
+ *   POST /api/mirror/handoff             operator approval: a signed SVA handoff for one code run
+ *   POST /api/mirror/skills/:ns/:name    invoke a skill through the ToolDispatcher ({ grant, input, correlationId })
+ *   GET  /api/mirror/receipts            receipt feed + chain verification
+ *   GET  /v1/models, POST /v1/chat/completions   OpenAI-compatible, proxied to the local Ollama (503 NOT CONNECTED)
+ */
+import type { HttpContext } from '@adonisjs/core/http'
+import { Readable } from 'node:stream'
+import { createMirror, realDeps, type Mirror } from '../utils/fraymus_mirror/index.js'
+import { MIRROR_PANEL_HTML } from '../utils/fraymus_mirror/panel.js'
+
+let mirrorPromise: Promise<Mirror> | null = null
+function mirror(): Promise<Mirror> {
+  if (!mirrorPromise) {
+    mirrorPromise = (async () => {
+      const mod: any = await import('dockerode')
+      const Docker = mod.default ?? mod
+      return createMirror(await realDeps(new Docker({ socketPath: '/var/run/docker.sock' })))
+    })()
+    mirrorPromise.catch(() => (mirrorPromise = null))
+  }
+  return mirrorPromise
+}
+
+export default class FraymusMirrorController {
+  async panel({ response }: HttpContext) {
+    response.header('content-type', 'text/html; charset=utf-8')
+    return response.send(MIRROR_PANEL_HTML)
+  }
+
+  async status() {
+    const m = await mirror()
+    const [cat, jobs, chain, slots] = await Promise.all([m.registry.catalog(), m.council.jobs(), m.chain.verify(), m.media.slots()])
+    return {
+      label: m.label,
+      endpoint: { openaiBase: m.synapse.baseUrl, lan: 'nomad_admin port as published by compose', tunnel: 'NOT CONNECTED (no tunnel running)' },
+      activeModel: cat.active,
+      backend: cat.backend.status === 'CONNECTED' ? { status: 'CONNECTED', url: cat.backend.url, models: cat.backend.models.length } : cat.backend,
+      gpu: 'not measured here (Ollama reports what it runs on)',
+      models: cat.models,
+      trainQueue: jobs,
+      mediaSlots: slots,
+      receipts: chain,
+      skills: m.dispatcher.namespaces(),
+    }
+  }
+
+  async skills() {
+    return (await mirror()).dispatcher.list()
+  }
+
+  async grant({ request }: HttpContext) {
+    const scopes = request.input('scopes')
+    return (await mirror()).issueGrant(Array.isArray(scopes) ? scopes.map(String) : [])
+  }
+
+  async handoff({ request }: HttpContext) {
+    const b = request.body()
+    return (await mirror()).sva.sign({ lang: b.lang, code: b.code, permissions: b.permissions, approved: b.approved === true, approver: b.approver })
+  }
+
+  async invoke({ request, params, response }: HttpContext) {
+    const b = request.body()
+    const r = await (await mirror()).dispatcher.dispatch(`${params.ns}.${params.name}`, b.input ?? {}, b.grant, b.correlationId || undefined)
+    return response.status(r.status === 'BLOCKED' ? 403 : 200).json(r)
+  }
+
+  async receipts({ request }: HttpContext) {
+    const m = await mirror()
+    const limit = Math.min(200, Math.max(1, Number(request.input('limit')) || 30))
+    const lines = await m.chain.lines()
+    return { verify: await m.chain.verify(), feed: lines.slice(-limit).reverse().map((l) => JSON.parse(l)) }
+  }
+
+  async models({ response }: HttpContext) {
+    const r = await (await mirror()).registry.openaiModels()
+    return response.status(r.status).json(r.body)
+  }
+
+  async chat({ request, response }: HttpContext) {
+    const r: any = await (await mirror()).registry.chatCompletions(request.body())
+    if (!r.upstream) return response.status(r.status).json(r.body)
+    response.status(r.upstream.status)
+    response.header('x-fraymus-receipt', r.receipt)
+    if (request.body().stream && r.upstream.body) {
+      response.header('content-type', r.upstream.headers.get('content-type') || 'text/event-stream')
+      return response.stream(Readable.fromWeb(r.upstream.body))
+    }
+    return response.json(await r.upstream.json())
+  }
+}

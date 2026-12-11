@@ -29,6 +29,7 @@ import SystemController from '#controllers/system_controller'
 import CollectionUpdatesController from '#controllers/collection_updates_controller'
 import CreatorPacksController from '#controllers/creator_packs_controller'
 import ZimController from '#controllers/zim_controller'
+import FraymusMirrorController from '#controllers/fraymus_mirror_controller'
 import router from '@adonisjs/core/services/router'
 import transmit from '@adonisjs/transmit/services/main'
 import { documented } from '#start/openapi/documented'
@@ -370,6 +371,18 @@ router.post('/api/duet/jobs/:id/cancel', [DuetController, 'cancelJob'])
 router.get('/api/duet/watchers', [DuetController, 'watchers'])
 router.post('/api/duet/watchers/run', [DuetController, 'runWatcher'])
 router.get('/api/agent/shell-receipts', [AgentStatusController, 'shellReceipts'])
+
+// FRAYMUS Unsloth Mirror (mirror, not copy; no Unsloth code copied): panel, skill dispatcher, OpenAI-compatible API
+router.get('/mirror', [FraymusMirrorController, 'panel'])
+router.get('/api/mirror/status', [FraymusMirrorController, 'status'])
+router.get('/api/mirror/skills', [FraymusMirrorController, 'skills'])
+router.post('/api/mirror/grant', [FraymusMirrorController, 'grant'])
+router.post('/api/mirror/handoff', [FraymusMirrorController, 'handoff'])
+router.post('/api/mirror/skills/:ns/:name', [FraymusMirrorController, 'invoke'])
+router.get('/api/mirror/receipts', [FraymusMirrorController, 'receipts'])
+router.get('/v1/models', [FraymusMirrorController, 'models'])
+router.post('/v1/chat/completions', [FraymusMirrorController, 'chat'])
+
 router
   .group(() => {
     router.post('/tts', [AgentMediaController, 'tts'])
