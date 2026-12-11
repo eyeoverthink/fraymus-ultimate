@@ -10,6 +10,7 @@
  */
 import type { ToolResult } from './agent_loop.js'
 import { truncate } from './agent_loop.js'
+import { applyWorkspace } from './sandbox_env.js'
 
 export const DEFAULT_SANDBOX_IMAGE = 'python:3-slim'
 export const SANDBOX_LABEL = 'fraymus.agent-tools'
@@ -50,7 +51,7 @@ export function sandboxContainerConfig(
   code: string,
   image = DEFAULT_SANDBOX_IMAGE
 ): Record<string, any> {
-  return {
+  return applyWorkspace({
     Image: image,
     Cmd: ['python3', '-I', '-u', '-c', code],
     WorkingDir: '/work',
@@ -76,7 +77,7 @@ export function sandboxContainerConfig(
       SecurityOpt: ['no-new-privileges'],
       AutoRemove: false,
     },
-  }
+  })
 }
 
 /**

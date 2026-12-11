@@ -39,6 +39,13 @@ services:
       # stage 5: Duet (off unless the duet.enabled setting is on). Phone notifications go to the opt-in ntfy below,
       # only when a topic is set in Duet settings; nothing is sent anywhere else.
       - NTFY_URL=http://fraymus_ntfy:8080
+      # persistent workspace for execute_python / run_shell. Empty = the original throwaway 64 MB /work tmpfs. Set it to
+      # an ABSOLUTE HOST path (the Docker daemon resolves it, not nomad_admin), e.g. /home/<you>/fraymus-workspace on
+      # the WSL2 ext4 disk or /mnt/d/fraymus-workspace. Create it first, owned by the sandbox user:
+      #   sudo install -d -o 65534 -g 65534 -m 0775 /home/<you>/fraymus-workspace
+      # FRAYMUS_WORKSPACE_MODE=ro mounts it read-only.
+      - FRAYMUS_WORKSPACE=${FRAYMUS_WORKSPACE:-}
+      - FRAYMUS_WORKSPACE_MODE=${FRAYMUS_WORKSPACE_MODE:-rw}
     volumes:
       # stage 3: NOMAD now TAKES the shared GPU lock (fraymus-video-studio's protocol), so this folder is writable;
       # NOMAD only ever creates and removes its own gpu.lock there
