@@ -34,8 +34,12 @@ services:
       - MCP_CONFIG=/app/storage/mcp/servers.json
       - RUN_SHELL_IMAGE=python:3-slim
       - HARDWARE_BRIDGE=1
-      - MQTT_URL=mqtt://fraymus_mqtt:1883
-      - MQTT_PUBLISH_PREFIXES=nomad/
+      # hardware_bridge: ENOTFOUND on fraymus_mqtt just means the opt-in broker below is not running. Start it with
+      # `--profile hardware` (see the mqtt service). SERIAL_DEVICES (comma list) is for devices passed through with
+      # compose.serial.yml; /dev/ttyUSB* and /dev/ttyACM* inside the admin container are found automatically.
+      - MQTT_URL=${MQTT_URL:-mqtt://fraymus_mqtt:1883}
+      - MQTT_PUBLISH_PREFIXES=${MQTT_PUBLISH_PREFIXES:-nomad/}
+      - SERIAL_DEVICES=${SERIAL_DEVICES:-}
       # stage 5: Duet (off unless the duet.enabled setting is on). Phone notifications go to the opt-in ntfy below,
       # only when a topic is set in Duet settings; nothing is sent anywhere else.
       - NTFY_URL=http://fraymus_ntfy:8080
@@ -150,7 +154,9 @@ services:
 
   # stage 4, OPT-IN: a small MQTT broker for hardware_bridge, on the Docker network only (no published port).
   # Not started by default. Once: sudo install -D -m 644 install/mqtt/mosquitto.conf /opt/project-nomad/mqtt/mosquitto.conf
-  # then: docker compose ... --profile hardware up -d mqtt
+  # (or point FRAYMUS_MQTT_CONF at another copy), then:
+  #   docker compose -f /opt/project-nomad/compose.yml -f compose.agent-tools.yml --profile hardware up -d mqtt
+  # It joins the same default network as admin, so `mqtt://fraymus_mqtt:1883` resolves from nomad_admin.
   mqtt:
     image: eclipse-mosquitto:2
     profiles: ["hardware"]
@@ -163,7 +169,7 @@ services:
         max-file: "2"
     volumes:
       # copied once from install/mqtt/mosquitto.conf (see above)
-      - /opt/project-nomad/mqtt/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - ${FRAYMUS_MQTT_CONF:-/opt/project-nomad/mqtt/mosquitto.conf}:/mosquitto/config/mosquitto.conf:ro
     user: "1883:1883"
     read_only: true
     cap_drop:
@@ -172,6 +178,11 @@ services:
       - no-new-privileges:true
     mem_limit: 64m
     pids_limit: 32
+    healthcheck:
+      test: ["CMD-SHELL", "mosquitto_sub -h 127.0.0.1 -t '$$SYS/#' -C 1 -W 3 >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
 
   # stage 5, OPT-IN: ntfy for Duet phone notifications. Not started by default. Published on loopback only; to reach it
   # from a phone, expose it on the tailnet yourself (e.g. `tailscale serve` on the host). Messages are kept in memory.
