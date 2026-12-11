@@ -80,6 +80,10 @@ services:
     user: "977:977"
     cap_drop:
       - ALL
+    networks:
+      default: {}
+      agent_sandbox:
+        aliases: [searxng]
     security_opt:
       - no-new-privileges:true
 
@@ -99,6 +103,10 @@ services:
       - /tmp:size=16m
     cap_drop:
       - ALL
+    networks:
+      default: {}
+      agent_sandbox:
+        aliases: [browse]
     security_opt:
       - no-new-privileges:true
     mem_limit: 512m
@@ -130,6 +138,10 @@ services:
       - /tmp:size=128m,exec
     cap_drop:
       - ALL
+    networks:
+      default: {}
+      agent_sandbox:
+        aliases: [voice]
     security_opt:
       - no-new-privileges:true
     mem_limit: 3g
@@ -189,8 +201,9 @@ services:
     pids_limit: 32
     # default = the network admin is on; agent_sandbox = a narrow network the sandbox can join to reach only this broker
     networks:
-      - default
-      - agent_sandbox
+      default: {}
+      agent_sandbox:
+        aliases: [mqtt]
     healthcheck:
       test: ["CMD-SHELL", "mosquitto_sub -h 127.0.0.1 -t '$$SYS/#' -C 1 -W 3 >/dev/null || exit 1"]
       interval: 15s
@@ -229,5 +242,6 @@ networks:
   # created when the mqtt service starts; AGENT_SANDBOX_NETWORK=fraymus_agent puts sandbox containers on it
   agent_sandbox:
     name: fraymus_agent
-    # internal: no gateway, so no internet and no host; only containers attached to this network (fraymus_mqtt)
-    internal: true
+    # NOT internal: the sandbox gets the internet (Vaughn's choice). Services joined here are reachable by alias.
+    # nomad_ollama and nomad_kiwix_server are created by the admin, not compose: /usr/local/sbin/fraymus-agent-net.sh
+    # attaches them and drops traffic from this network to project-nomad_default (mysql, redis, admin, published ports).
