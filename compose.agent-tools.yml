@@ -16,7 +16,7 @@
 # checked after DNS and again after every redirect.
 services:
   admin:
-    image: fraymus-ultimate:agent-tools-stage5
+    image: fraymus-ultimate:agent-tools-uncage
     pull_policy: never
     environment:
       - SEARXNG_URL=http://fraymus_searxng:8080
