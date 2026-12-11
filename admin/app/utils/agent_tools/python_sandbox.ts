@@ -10,7 +10,7 @@
  */
 import type { ToolResult } from './agent_loop.js'
 import { truncate } from './agent_loop.js'
-import { applyWorkspace } from './sandbox_env.js'
+import { applySandboxEnv, sandboxLimits } from './sandbox_env.js'
 
 export const DEFAULT_SANDBOX_IMAGE = 'python:3-slim'
 export const SANDBOX_LABEL = 'fraymus.agent-tools'
@@ -51,7 +51,7 @@ export function sandboxContainerConfig(
   code: string,
   image = DEFAULT_SANDBOX_IMAGE
 ): Record<string, any> {
-  return applyWorkspace({
+  return applySandboxEnv({
     Image: image,
     Cmd: ['python3', '-I', '-u', '-c', code],
     WorkingDir: '/work',
@@ -167,7 +167,7 @@ export async function executePython(code: string, opts: PythonSandboxOptions): P
     }
   }
   const image = opts.image || DEFAULT_SANDBOX_IMAGE
-  const timeoutMs = opts.timeoutMs ?? SANDBOX_TIMEOUT_MS
+  const timeoutMs = opts.timeoutMs ?? sandboxLimits().pythonTimeoutMs
 
   try {
     await ensureImage(docker, image)

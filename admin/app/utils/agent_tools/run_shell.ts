@@ -21,7 +21,7 @@ import {
   type SandboxDocker,
   type SandboxContainer,
 } from './python_sandbox.js'
-import { applyWorkspace, workspaceActive } from './sandbox_env.js'
+import { applySandboxEnv, describeSandbox, sandboxLimits } from './sandbox_env.js'
 
 export const DEFAULT_SHELL_IMAGE = 'python:3-slim'
 export const SHELL_TIMEOUT_MS = 30_000
@@ -41,7 +41,7 @@ export function shellContainerConfig(
   command: string,
   image = DEFAULT_SHELL_IMAGE
 ): Record<string, any> {
-  return applyWorkspace({
+  return applySandboxEnv({
     Image: image,
     Cmd: ['/bin/sh', '-c', command],
     WorkingDir: '/work',
@@ -215,7 +215,7 @@ export async function runShell(command: string, opts: RunShellOptions): Promise<
       summary: 'sandbox image missing',
     }
   }
-  const timeoutMs = opts.timeoutMs ?? SHELL_TIMEOUT_MS
+  const timeoutMs = opts.timeoutMs ?? sandboxLimits().shellTimeoutMs
   const started = Date.now()
   let container: SandboxContainer | null = null
   let exitCode: number | null = null
@@ -277,7 +277,7 @@ export async function runShell(command: string, opts: RunShellOptions): Promise<
       stdout: out,
       stderr: err,
       receipt: receipt?.receipt_sha256 ?? 'NOT RECORDED (receipt log unwritable)',
-      sandbox: `throwaway container: no network, read-only root, /work ${workspaceActive() ? 'is the persistent host workspace' : 'scratch'}, 256 MB, 1 CPU, 64 processes`,
+      sandbox: describeSandbox(),
       ...(timedOut ? { note: `Killed after ${Math.round(timeoutMs / 1000)} s.` } : {}),
     }),
     summary: timedOut

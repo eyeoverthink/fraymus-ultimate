@@ -50,6 +50,15 @@ services:
       # FRAYMUS_WORKSPACE_MODE=ro mounts it read-only.
       - FRAYMUS_WORKSPACE=${FRAYMUS_WORKSPACE:-}
       - FRAYMUS_WORKSPACE_MODE=${FRAYMUS_WORKSPACE_MODE:-rw}
+      # sandbox network and limits for execute_python / run_shell (the values below are the defaults)
+      #   AGENT_SANDBOX_NETWORK: none | bridge (internet only) | fraymus_agent (reaches only fraymus_mqtt) |
+      #   project-nomad_default (reaches nomad_ollama, nomad_kiwix_server, ... but ALSO nomad_mysql, nomad_redis, nomad_admin)
+      - AGENT_SANDBOX_NETWORK=${AGENT_SANDBOX_NETWORK:-none}
+      - AGENT_SANDBOX_MEMORY_MB=${AGENT_SANDBOX_MEMORY_MB:-256}
+      - AGENT_SANDBOX_CPUS=${AGENT_SANDBOX_CPUS:-1}
+      - AGENT_SANDBOX_PIDS=${AGENT_SANDBOX_PIDS:-64}
+      - AGENT_PYTHON_TIMEOUT_MS=${AGENT_PYTHON_TIMEOUT_MS:-20000}
+      - AGENT_SHELL_TIMEOUT_MS=${AGENT_SHELL_TIMEOUT_MS:-30000}
     volumes:
       # stage 3: NOMAD now TAKES the shared GPU lock (fraymus-video-studio's protocol), so this folder is writable;
       # NOMAD only ever creates and removes its own gpu.lock there
@@ -178,6 +187,10 @@ services:
       - no-new-privileges:true
     mem_limit: 64m
     pids_limit: 32
+    # default = the network admin is on; agent_sandbox = a narrow network the sandbox can join to reach only this broker
+    networks:
+      - default
+      - agent_sandbox
     healthcheck:
       test: ["CMD-SHELL", "mosquitto_sub -h 127.0.0.1 -t '$$SYS/#' -C 1 -W 3 >/dev/null || exit 1"]
       interval: 15s
@@ -211,3 +224,8 @@ services:
       - no-new-privileges:true
     mem_limit: 64m
     pids_limit: 32
+
+networks:
+  # created when the mqtt service starts; AGENT_SANDBOX_NETWORK=fraymus_agent puts sandbox containers on it
+  agent_sandbox:
+    name: fraymus_agent

@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { sandboxContainerConfig } from '../../app/utils/agent_tools/python_sandbox.js'
 import { shellContainerConfig } from '../../app/utils/agent_tools/run_shell.js'
-import { workspaceBind } from '../../app/utils/agent_tools/sandbox_env.js'
+import { sandboxLimits, workspaceBind } from '../../app/utils/agent_tools/sandbox_env.js'
 
 function withEnv(vars: Record<string, string | undefined>, fn: () => void) {
   const saved: Record<string, string | undefined> = {}
@@ -63,4 +63,50 @@ test('workspace: ro mode, and unsafe values are refused instead of ignored', () 
     assert.throws(() => workspaceBind({ FRAYMUS_WORKSPACE: bad }), /FRAYMUS_WORKSPACE/, bad)
   }
   assert.throws(() => workspaceBind({ FRAYMUS_WORKSPACE: '/srv/w', FRAYMUS_WORKSPACE_MODE: 'x' }))
+})
+
+test('limits: with nothing set the original values hold (none, 256 MB, 1 CPU, 64 pids, 20 s / 30 s)', () => {
+  const l = sandboxLimits({})
+  assert.deepEqual(l, {
+    network: 'none',
+    memoryMb: 256,
+    cpus: 1,
+    pythonTimeoutMs: 20_000,
+    shellTimeoutMs: 30_000,
+    pids: 64,
+  })
+})
+
+test('limits: env overrides network, memory, cpus, pids and timeouts in both container configs', () => {
+  const vars = {
+    AGENT_SANDBOX_NETWORK: 'fraymus_agent',
+    AGENT_SANDBOX_MEMORY_MB: '1024',
+    AGENT_SANDBOX_CPUS: '2',
+    AGENT_SANDBOX_PIDS: '256',
+  }
+  withEnv({ ...vars, FRAYMUS_WORKSPACE: undefined }, () => {
+    for (const c of [sandboxContainerConfig('1'), shellContainerConfig('ls')]) {
+      assert.equal(c.HostConfig.NetworkMode, 'fraymus_agent')
+      assert.equal(c.NetworkDisabled, false)
+      assert.equal(c.HostConfig.Memory, 1024 * 1024 * 1024)
+      assert.equal(c.HostConfig.MemorySwap, 1024 * 1024 * 1024)
+      assert.equal(c.HostConfig.NanoCpus, 2e9)
+      assert.equal(c.HostConfig.PidsLimit, 256)
+      assert.deepEqual(c.HostConfig.CapDrop, ['ALL']) // the rest of the lockdown is untouched
+      assert.equal(c.HostConfig.ReadonlyRootfs, true)
+    }
+  })
+  const t = sandboxLimits({ AGENT_PYTHON_TIMEOUT_MS: '120000', AGENT_SHELL_TIMEOUT_MS: '300000' })
+  assert.equal(t.pythonTimeoutMs, 120_000)
+  assert.equal(t.shellTimeoutMs, 300_000)
+})
+
+test('limits: bad, out-of-range and dangerous values fall back to the defaults', () => {
+  assert.equal(sandboxLimits({ AGENT_SANDBOX_NETWORK: 'host' }).network, 'none')
+  assert.equal(sandboxLimits({ AGENT_SANDBOX_NETWORK: 'container:nomad_admin' }).network, 'none')
+  assert.equal(sandboxLimits({ AGENT_SANDBOX_NETWORK: 'bridge' }).network, 'bridge')
+  assert.equal(sandboxLimits({ AGENT_SANDBOX_MEMORY_MB: '-5' }).memoryMb, 256)
+  assert.equal(sandboxLimits({ AGENT_SANDBOX_MEMORY_MB: '999999' }).memoryMb, 256)
+  assert.equal(sandboxLimits({ AGENT_SANDBOX_MEMORY_MB: 'lots' }).memoryMb, 256)
+  assert.equal(sandboxLimits({ AGENT_PYTHON_TIMEOUT_MS: '0' }).pythonTimeoutMs, 20_000)
 })

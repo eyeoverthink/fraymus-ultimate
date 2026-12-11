@@ -62,3 +62,82 @@ export function workspaceActive(env: NodeJS.ProcessEnv = process.env): boolean {
     return false
   }
 }
+
+export type SandboxLimits = {
+  /** 'none' (default), 'bridge', or the name of a Docker network the sandbox joins */
+  network: string
+  memoryMb: number
+  cpus: number
+  pids: number
+  pythonTimeoutMs: number
+  shellTimeoutMs: number
+}
+
+export const DEFAULT_LIMITS: SandboxLimits = {
+  network: 'none',
+  memoryMb: 256,
+  cpus: 1,
+  pids: 64,
+  pythonTimeoutMs: 20_000,
+  shellTimeoutMs: 30_000,
+}
+
+function num(v: string | undefined, def: number, min: number, max: number): number {
+  const n = Number(v)
+  return v !== undefined && v.trim() !== '' && Number.isFinite(n) && n >= min && n <= max ? n : def
+}
+
+/**
+ * AGENT_SANDBOX_NETWORK       none | bridge | <docker network name>   (default none; "host" and "container:*" are refused)
+ * AGENT_SANDBOX_MEMORY_MB     32..16384    (default 256; swap is set equal so the cap is real)
+ * AGENT_SANDBOX_CPUS          0.1..16      (default 1)
+ * AGENT_SANDBOX_PIDS          16..4096     (default 64)
+ * AGENT_PYTHON_TIMEOUT_MS     1000..600000 (default 20000)
+ * AGENT_SHELL_TIMEOUT_MS      1000..600000 (default 30000)
+ * An unset, malformed or out-of-range value falls back to the default.
+ */
+export function sandboxLimits(env: NodeJS.ProcessEnv = process.env): SandboxLimits {
+  const d = DEFAULT_LIMITS
+  const net = (env.AGENT_SANDBOX_NETWORK ?? '').trim()
+  const netOk = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(net) && net !== 'host'
+  return {
+    network: netOk ? net : d.network,
+    memoryMb: num(env.AGENT_SANDBOX_MEMORY_MB, d.memoryMb, 32, 16_384),
+    cpus: num(env.AGENT_SANDBOX_CPUS, d.cpus, 0.1, 16),
+    pids: num(env.AGENT_SANDBOX_PIDS, d.pids, 16, 4096),
+    pythonTimeoutMs: num(env.AGENT_PYTHON_TIMEOUT_MS, d.pythonTimeoutMs, 1000, 600_000),
+    shellTimeoutMs: num(env.AGENT_SHELL_TIMEOUT_MS, d.shellTimeoutMs, 1000, 600_000),
+  }
+}
+
+/** Apply network, memory, CPU and process limits to a sandbox container config. */
+export function applyLimits(
+  cfg: ContainerConfig,
+  env: NodeJS.ProcessEnv = process.env
+): ContainerConfig {
+  const l = sandboxLimits(env)
+  const hc = cfg.HostConfig
+  hc.NetworkMode = l.network
+  cfg.NetworkDisabled = l.network === 'none'
+  hc.Memory = Math.round(l.memoryMb * 1024 * 1024)
+  hc.MemorySwap = hc.Memory
+  hc.NanoCpus = Math.round(l.cpus * 1e9)
+  hc.PidsLimit = l.pids
+  return cfg
+}
+
+/** One line for tool results, so the model reports the limits it really has. */
+export function describeSandbox(env: NodeJS.ProcessEnv = process.env): string {
+  const l = sandboxLimits(env)
+  const net = l.network === 'none' ? 'no network' : `network "${l.network}"`
+  const work = workspaceActive(env) ? 'persistent /work' : '/work scratch'
+  return `throwaway container: ${net}, read-only root, ${work}, ${l.memoryMb} MB, ${l.cpus} CPU, ${l.pids} processes`
+}
+
+/** What both container builders call: the persistent workspace, then the network and resource limits. */
+export function applySandboxEnv(
+  cfg: ContainerConfig,
+  env: NodeJS.ProcessEnv = process.env
+): ContainerConfig {
+  return applyLimits(applyWorkspace(cfg, env), env)
+}
