@@ -229,3 +229,5 @@ networks:
   # created when the mqtt service starts; AGENT_SANDBOX_NETWORK=fraymus_agent puts sandbox containers on it
   agent_sandbox:
     name: fraymus_agent
+    # internal: no gateway, so no internet and no host; only containers attached to this network (fraymus_mqtt)
+    internal: true
