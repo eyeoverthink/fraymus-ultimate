@@ -32,6 +32,12 @@ import { SelfDescriptionService } from '#services/self_description_service'
 import logger from '@adonisjs/core/services/logger'
 import { runAgentLoop, type LoopMessage, type ToolEvent } from '../utils/agent_tools/agent_loop.js'
 import {
+  READ_SKILL_SCHEMA,
+  buildMaestroContext,
+  readSkillTool,
+} from '../utils/agent_tools/maestro_skills.js'
+import { workspaceActive } from '../utils/agent_tools/sandbox_env.js'
+import {
   agentSystemPrompt,
   agentToolSchemas,
   agentMcpSetup,
@@ -575,7 +581,36 @@ export default class OllamaController {
       ...setup.deps,
     })
     Object.assign(tools, setup.mcp?.handlers ?? {})
-    const schemas = [...agentToolSchemas(setup.names), ...(setup.mcp?.schemas ?? [])]
+    const schemas: any[] = [...agentToolSchemas(setup.names), ...(setup.mcp?.schemas ?? [])]
+    // Maestro: AGENTS.md + skill catalog + every @skill the latest user message names, loaded BEFORE generation,
+    // and read_skill for on-demand loads (only when the persistent workspace is mounted)
+    let loopMessages = request.messages as unknown as LoopMessage[]
+    if (workspaceActive()) {
+      tools.read_skill = readSkillTool()
+      schemas.push(READ_SKILL_SCHEMA)
+      const lastUser = [...loopMessages].reverse().find((m) => m.role === 'user')
+      const mctx = await buildMaestroContext(String(lastUser?.content ?? '')).catch(() => null)
+      if (mctx?.system) {
+        const at = loopMessages.findIndex((m) => m.role !== 'system')
+        const idx = at < 0 ? loopMessages.length : at
+        loopMessages = [
+          ...loopMessages.slice(0, idx),
+          { role: 'system', content: mctx.system },
+          ...loopMessages.slice(idx),
+        ]
+        for (const l of mctx.loaded)
+          yield {
+            toolEvent: {
+              phase: 'note',
+              round: 0,
+              name: 'fraymus_load_skill',
+              summary: `loaded @${l.name} (sha256 ${l.sha256.slice(0, 12)}${l.receipt ? `, receipt ${l.receipt.slice(0, 12)}` : ''})`,
+            },
+          } as ToolEvent
+        for (const r of mctx.refused)
+          yield { toolEvent: { phase: 'note', round: 0, name: 'fraymus_load_skill', summary: `@${r.name} not loaded: ${r.reason}`, ok: false } } as ToolEvent
+      }
+    }
     // Stage 2: every call is budgeted against the window: system prompts, tool calls, tool results and the tool
     // schemas themselves, counted with this model's calibrated token ratio (qwen3 runs ~2x the plain estimate).
     // Later rounds get a generation cap from what is actually left, not the first round's.
@@ -601,8 +636,9 @@ export default class OllamaController {
       ? Math.max(defaultResponseReserve(numCtx), Math.min(2048, Math.floor(numCtx / 4)))
       : 0
     yield* runAgentLoop({
-      messages: request.messages as unknown as LoopMessage[],
+      messages: loopMessages,
       tools,
+      toolSchemas: schemas,
       signal: request.signal,
       ...(numCtx ? { budget: { maxPromptTokens: numCtx - reserve, estimate } } : {}),
       callModel: (messages, withTools) => {

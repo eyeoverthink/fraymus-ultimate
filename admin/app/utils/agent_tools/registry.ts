@@ -14,6 +14,7 @@ import { generateImage, type GenerateImageDeps } from './generate_image.js'
 import { synthesizeAudioTool } from './voice.js'
 import { analyzeImage, type AnalyzeImageDeps } from './analyze_image.js'
 import { runShell } from './run_shell.js'
+import { describeSandbox, workspaceGuide } from './sandbox_env.js'
 import { hardwareBridge, type BridgeDeps } from './hardware_bridge.js'
 import {
   discoverMcp,
@@ -359,8 +360,11 @@ export function agentSystemPrompt(now: Date = new Date(), opts: PromptOptions = 
       'synthesize_audio(text): reads text aloud with the local voice (Kokoro, or Piper), offline. A player appears under your answer by itself.',
     analyze_image: `analyze_image(image, question?): asks the local vision model (${opts.visionModel ?? 'vision model'}) about an image: "upload:1" for the first image attached to this message, or a generated image's /api/agent-media/ URL. Call it before saying anything about what an image shows.`,
   }
-  lines.run_shell =
-    "run_shell(command): runs a shell command in a throwaway sandbox container (no network, empty /work, 30 s). It cannot see the user's files or this server; each run gets a sha256 receipt you can quote."
+  lines.run_shell = workspaceGuide()
+    ? `run_shell(command): runs a shell command in a sandbox container (${describeSandbox()}; Debian with Python, Playwright + Chromium, ffmpeg, Piper TTS, faster-whisper, Node + npm + vite, vercel, git, gh). It cannot see this server, its databases or Docker; each run gets a sha256 receipt you can quote.${workspaceGuide()}`
+    : "run_shell(command): runs a shell command in a throwaway sandbox container (no network, empty /work, 30 s). It cannot see the user's files or this server; each run gets a sha256 receipt you can quote."
+  if (workspaceGuide() && lines.execute_python)
+    lines.execute_python = `execute_python(code): runs Python 3 in the same sandbox (${describeSandbox()}); packages you installed into /work/tools/pylibs import normally. print() what you need.`
   lines.hardware_bridge =
     'hardware_bridge(action, ...): MQTT and serial. Call action "detect" first; report exactly what it finds, including "nothing present".'
   const mcpTools = opts.mcpTools ?? []

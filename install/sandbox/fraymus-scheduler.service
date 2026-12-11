@@ -1,0 +1,17 @@
+[Unit]
+Description=Fraymus: run Maestro's due scheduled jobs (/work/schedules) once, in the locked-down sandbox
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+EnvironmentFile=-/opt/project-nomad/.env
+# Same lockdown as run_shell: read-only root, nobody, no capabilities, no Docker socket, fraymus_agent network only
+ExecStart=/usr/bin/docker run --rm --name fraymus_scheduler_tick --label fraymus.sandbox=scheduler \
+  --user 65534:65534 --read-only --cap-drop ALL --security-opt no-new-privileges \
+  --network fraymus_agent --memory 2g --memory-swap 2g --cpus 1 --pids-limit 512 \
+  --ulimit fsize=1073741824:1073741824 \
+  --tmpfs /tmp:rw,nosuid,nodev,noexec,size=16m \
+  -v /root/fraymus-workspace:/work:rw -w /work \
+  -e HOME=/work -e TMPDIR=/work/.tmp -e PYTHONPATH=/work/tools/pylibs -e NPM_CONFIG_PREFIX=/work/tools/npm-global \
+  fraymus-sandbox:tools timeout 600 python3 /work/tools/scheduler.py tick

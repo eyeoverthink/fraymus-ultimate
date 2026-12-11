@@ -51,7 +51,49 @@ export function applyWorkspace(
   if (!bind) return cfg
   cfg.HostConfig.Binds = [bind]
   delete cfg.HostConfig.Tmpfs['/work']
+  for (const [k, v] of Object.entries(workspaceEnv(bind.endsWith(':rw')))) setEnv(cfg, k, v)
   return cfg
+}
+
+/**
+ * Tools Maestro installs itself live in the persistent workspace, so they survive the throwaway containers:
+ * /work/tools/bin (own scripts and binaries), /work/tools/pylibs (pip --target), /work/tools/npm-global (npm -g),
+ * /work/tools/venv. The sandbox image's .pth file adds /work/tools/pylibs for execute_python too (python -I ignores
+ * PYTHONPATH). No secret is ever put in the environment here: gh / vercel read /work/.secrets themselves.
+ */
+export const WORKSPACE_PATH =
+  '/work/tools/bin:/work/tools/npm-global/bin:/usr/local/bin:/usr/bin:/bin:/work/tools/venv/bin'
+
+export function workspaceEnv(writable: boolean): Record<string, string> {
+  return {
+    PATH: WORKSPACE_PATH,
+    PYTHONPATH: '/work/tools/pylibs',
+    NPM_CONFIG_PREFIX: '/work/tools/npm-global',
+    NPM_CONFIG_UPDATE_NOTIFIER: 'false',
+    FRAYMUS_SKILLS: '/work/skills',
+    FRAYMUS_RECEIPTS: '/work/receipts/chain.jsonl',
+    XDG_CACHE_HOME: '/work/.cache',
+    // /tmp is a 16 MB noexec tmpfs; Chromium, npm and ffmpeg need more room
+    ...(writable ? { TMPDIR: '/work/.tmp' } : {}),
+  }
+}
+
+function setEnv(cfg: ContainerConfig, key: string, value: string): void {
+  const env: string[] = Array.isArray(cfg.Env) ? cfg.Env : []
+  cfg.Env = [...env.filter((e) => !e.startsWith(key + '=')), `${key}=${value}`]
+}
+
+/** Text for the model's tool context: where its skills, tools and receipts live (only when /work persists). */
+export function workspaceGuide(env: NodeJS.ProcessEnv = process.env): string {
+  if (!workspaceActive(env)) return ''
+  return (
+    ' /work is PERSISTENT (also at /workspace). Start by reading /work/skills/README.md: your skills ' +
+    '(/work/skills/<name>/SKILL.md, YAML frontmatter name + description; load one with `python3 /work/tools/skill.py ' +
+    'load <name>`) for video, websites, GitHub and more. Tools you install yourself go in ' +
+    '/work/tools (bin, pylibs, npm-global) and stay on PATH; create new skills with /work/skills/skill-authoring. ' +
+    'Log what you make with `python3 /work/tools/receipts.py log ...` (SHA-256 chain in /work/receipts/chain.jsonl); ' +
+    'schedule recurring jobs with /work/tools/scheduler.py.'
+  )
 }
 
 /** True when a valid FRAYMUS_WORKSPACE is set (never throws; for status text only). */
@@ -71,6 +113,8 @@ export type SandboxLimits = {
   pids: number
   pythonTimeoutMs: number
   shellTimeoutMs: number
+  /** largest file a sandbox process may write (fsize ulimit), MB */
+  fsizeMb: number
 }
 
 export const DEFAULT_LIMITS: SandboxLimits = {
@@ -80,6 +124,7 @@ export const DEFAULT_LIMITS: SandboxLimits = {
   pids: 64,
   pythonTimeoutMs: 20_000,
   shellTimeoutMs: 30_000,
+  fsizeMb: 32,
 }
 
 function num(v: string | undefined, def: number, min: number, max: number): number {
@@ -94,6 +139,7 @@ function num(v: string | undefined, def: number, min: number, max: number): numb
  * AGENT_SANDBOX_PIDS          16..4096     (default 64)
  * AGENT_PYTHON_TIMEOUT_MS     1000..600000 (default 20000)
  * AGENT_SHELL_TIMEOUT_MS      1000..600000 (default 30000)
+ * AGENT_SANDBOX_FSIZE_MB      1..16384     (default 32; npm's registry cache and videos need more)
  * An unset, malformed or out-of-range value falls back to the default.
  */
 export function sandboxLimits(env: NodeJS.ProcessEnv = process.env): SandboxLimits {
@@ -107,6 +153,7 @@ export function sandboxLimits(env: NodeJS.ProcessEnv = process.env): SandboxLimi
     pids: num(env.AGENT_SANDBOX_PIDS, d.pids, 16, 4096),
     pythonTimeoutMs: num(env.AGENT_PYTHON_TIMEOUT_MS, d.pythonTimeoutMs, 1000, 600_000),
     shellTimeoutMs: num(env.AGENT_SHELL_TIMEOUT_MS, d.shellTimeoutMs, 1000, 600_000),
+    fsizeMb: num(env.AGENT_SANDBOX_FSIZE_MB, d.fsizeMb, 1, 16_384),
   }
 }
 
@@ -123,6 +170,11 @@ export function applyLimits(
   hc.MemorySwap = hc.Memory
   hc.NanoCpus = Math.round(l.cpus * 1e9)
   hc.PidsLimit = l.pids
+  const fsize = Math.round(l.fsizeMb * 1024 * 1024)
+  hc.Ulimits = [
+    ...(Array.isArray(hc.Ulimits) ? hc.Ulimits.filter((u: any) => u?.Name !== 'fsize') : []),
+    { Name: 'fsize', Soft: fsize, Hard: fsize },
+  ]
   return cfg
 }
 
@@ -131,7 +183,7 @@ export function describeSandbox(env: NodeJS.ProcessEnv = process.env): string {
   const l = sandboxLimits(env)
   const net = l.network === 'none' ? 'no network' : `network "${l.network}"`
   const work = workspaceActive(env) ? 'persistent /work' : '/work scratch'
-  return `throwaway container: ${net}, read-only root, ${work}, ${l.memoryMb} MB, ${l.cpus} CPU, ${l.pids} processes`
+  return `throwaway container: ${net}, read-only root, ${work}, ${l.memoryMb} MB, ${l.cpus} CPU, ${l.pids} processes, ${Math.round(l.shellTimeoutMs / 1000)} s`
 }
 
 /** What both container builders call: the persistent workspace, then the network and resource limits. */

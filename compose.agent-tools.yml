@@ -16,11 +16,11 @@
 # checked after DNS and again after every redirect.
 services:
   admin:
-    image: fraymus-ultimate:agent-tools-uncage
+    image: fraymus-ultimate:agent-tools-skills
     pull_policy: never
     environment:
       - SEARXNG_URL=http://fraymus_searxng:8080
-      - PYTHON_SANDBOX_IMAGE=python:3-slim
+      - PYTHON_SANDBOX_IMAGE=${FRAYMUS_SANDBOX_IMAGE:-fraymus-sandbox:tools}
       - BROWSE_URL=http://fraymus_browse:8080
       # stage 3: image generation through this machine's ComfyUI (via the relay), speech, vision helper, and the
       # context window measured for qwen3:14b on this card (largest that stayed 100% in VRAM)
@@ -32,7 +32,7 @@ services:
       # ai.runShell setting is on and runs in throwaway containers from this local image (never pulled);
       # hardware_bridge reports MQTT (the opt-in broker below) and serial devices honestly
       - MCP_CONFIG=/app/storage/mcp/servers.json
-      - RUN_SHELL_IMAGE=python:3-slim
+      - RUN_SHELL_IMAGE=${FRAYMUS_SANDBOX_IMAGE:-fraymus-sandbox:tools}
       - HARDWARE_BRIDGE=1
       # hardware_bridge: ENOTFOUND on fraymus_mqtt just means the opt-in broker below is not running. Start it with
       # `--profile hardware` (see the mqtt service). SERIAL_DEVICES (comma list) is for devices passed through with
@@ -57,12 +57,15 @@ services:
       - AGENT_SANDBOX_MEMORY_MB=${AGENT_SANDBOX_MEMORY_MB:-256}
       - AGENT_SANDBOX_CPUS=${AGENT_SANDBOX_CPUS:-1}
       - AGENT_SANDBOX_PIDS=${AGENT_SANDBOX_PIDS:-64}
+      - AGENT_SANDBOX_FSIZE_MB=${AGENT_SANDBOX_FSIZE_MB:-32}
       - AGENT_PYTHON_TIMEOUT_MS=${AGENT_PYTHON_TIMEOUT_MS:-20000}
       - AGENT_SHELL_TIMEOUT_MS=${AGENT_SHELL_TIMEOUT_MS:-30000}
     volumes:
       # stage 3: NOMAD now TAKES the shared GPU lock (fraymus-video-studio's protocol), so this folder is writable;
       # NOMAD only ever creates and removes its own gpu.lock there
       - /mnt/d/Models/fraymus:/gpu-lock
+      # Maestro: skills, AGENTS.md and the receipt chain the chat loads (same folder the sandbox gets at /work)
+      - ${FRAYMUS_WORKSPACE:-/root/fraymus-workspace}:/fraymus-workspace
 
   searxng:
     image: searxng/searxng:2026.12.6-410179429@sha256:649ac027b32c7175cd21f7dfb52d2aac208a4366d8fdb5df9861320b8c377581

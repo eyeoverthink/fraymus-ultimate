@@ -11,6 +11,12 @@
  */
 
 import { fitToBudget } from './context_budget.js'
+import {
+  extractTextToolCalls,
+  healToolArguments,
+  healToolName,
+  type ToolSchema,
+} from './tool_healing.js'
 
 export const MAX_TOOL_ROUNDS = 6
 /** A tool result longer than this is cut, so six rounds of results cannot crowd the question out of the window. */
@@ -79,6 +85,8 @@ export type AgentLoopOptions = {
   }
   /** Stage 5 (Duet): called after each finished tool round, so a background job can resume from there. */
   onCheckpoint?: (messages: LoopMessage[], round: number) => Promise<void> | void
+  /** Maestro: the offered tool schemas, so tool_healing can repair arguments against them. */
+  toolSchemas?: ToolSchema[]
 }
 
 /** Ollama sends arguments as an object; some backends send a JSON string. Anything else becomes {}. */
@@ -189,13 +197,36 @@ export async function* runAgentLoop(opts: AgentLoopOptions): AsyncGenerator<Loop
       }
     }
 
+    // Maestro tool_healing: a local model that wrote its tool call as text still gets it run
+    if (calls.length === 0 && withTools) {
+      const promoted = extractTextToolCalls(content, Object.keys(opts.tools))
+      if (promoted.length) {
+        calls.push(...promoted.map((c) => ({ function: { name: c.name, arguments: c.arguments as any } })))
+        yield {
+          toolEvent: {
+            phase: 'note',
+            round: round + 1,
+            name: 'tool_healing',
+            summary: `healed: ran ${promoted.map((c) => c.name).join(', ')} the model wrote as text`,
+          },
+        }
+      }
+    }
     if (calls.length === 0) return
 
     messages.push({ role: 'assistant', content, tool_calls: calls })
     for (const call of calls) {
       if (opts.signal?.aborted) return
-      const name = String(call.function?.name ?? '')
-      const args = parseToolArguments(call.function?.arguments)
+      const rawName = String(call.function?.name ?? '')
+      const name = healToolName(rawName, Object.keys(opts.tools)) ?? rawName
+      const schema = opts.toolSchemas?.find((t) => t.function?.name === name)
+      const { args, fixes } = healToolArguments(call.function?.arguments, schema)
+      if (name !== rawName) fixes.unshift(`tool name "${rawName}" -> "${name}"`)
+      call.function = { ...call.function, name, arguments: args }
+      if (fixes.length && fixes.some((f) => f !== 'parsed string arguments'))
+        yield {
+          toolEvent: { phase: 'note', round: round + 1, name: 'tool_healing', summary: `healed ${name}: ${fixes.join('; ')}` },
+        }
       yield {
         toolEvent: {
           phase: 'call',

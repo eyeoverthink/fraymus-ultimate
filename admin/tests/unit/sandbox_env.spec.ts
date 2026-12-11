@@ -74,6 +74,7 @@ test('limits: with nothing set the original values hold (none, 256 MB, 1 CPU, 64
     pythonTimeoutMs: 20_000,
     shellTimeoutMs: 30_000,
     pids: 64,
+    fsizeMb: 32,
   })
 })
 
@@ -109,4 +110,25 @@ test('limits: bad, out-of-range and dangerous values fall back to the defaults',
   assert.equal(sandboxLimits({ AGENT_SANDBOX_MEMORY_MB: '999999' }).memoryMb, 256)
   assert.equal(sandboxLimits({ AGENT_SANDBOX_MEMORY_MB: 'lots' }).memoryMb, 256)
   assert.equal(sandboxLimits({ AGENT_PYTHON_TIMEOUT_MS: '0' }).pythonTimeoutMs, 20_000)
+})
+
+test('workspace: tools Maestro installs in /work/tools are on PATH, and no secret is put in the env', () => {
+  withEnv(
+    { FRAYMUS_WORKSPACE: '/home/vaughn/fraymus-workspace', FRAYMUS_WORKSPACE_MODE: undefined },
+    () => {
+      for (const c of [sandboxContainerConfig('1'), shellContainerConfig('ls')]) {
+        const env: string[] = c.Env
+        const path = env.filter((e) => e.startsWith('PATH='))
+        assert.equal(path.length, 1, 'exactly one PATH')
+        assert.match(path[0], /^PATH=\/work\/tools\/bin:/)
+        assert.ok(env.includes('PYTHONPATH=/work/tools/pylibs'))
+        assert.ok(env.includes('TMPDIR=/work/.tmp'))
+        assert.ok(!env.some((e) => /TOKEN|SECRET|PASSWORD/.test(e.split('=')[0])))
+      }
+    }
+  )
+  withEnv({ FRAYMUS_WORKSPACE: undefined }, () => {
+    const env: string[] = shellContainerConfig('ls').Env
+    assert.ok(!env.some((e) => e.startsWith('PYTHONPATH=')), 'unchanged without a workspace')
+  })
 })
