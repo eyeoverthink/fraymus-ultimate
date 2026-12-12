@@ -17,6 +17,17 @@ loads one on demand; in a shell, `python3 /work/tools/skill.py load <name>`. Hou
 | [creative-media](creative-media/SKILL.md) | ComfyUI, Speaches, offline Blender bpy + FFmpeg worker vs make_video.py; 12 GB GPU rule |
 | [deep-research-crawl4ai](deep-research-crawl4ai/SKILL.md) | Evidence-first research with SearXNG, Crawl4AI, Browserless and Playwright |
 | [training-unsloth](training-unsloth/SKILL.md) | Unsloth CUDA fine-tuning behind the Mirror 008-G evidence gate; 12 GB GPU rule |
+| [systematic-debugging](systematic-debugging/SKILL.md) | Reproduce, isolate and prove the root cause before fixing; stdlib pdb/cProfile/node inspect, all offline |
+| [tdd-and-verification](tdd-and-verification/SKILL.md) | Red-green-refactor tests first; no 'done' without fresh command output and SHA-256 receipts |
+| [plan-and-spike](plan-and-spike/SKILL.md) | Clarify, spike one unknown, write a numbered step plan in /work/plans, execute with checks |
+| [code-review-and-patches](code-review-and-patches/SKILL.md) | Branch/worktree hygiene, self-review checklist, secret gate, offline patch and bundle handoff |
+| [codebase-inspection](codebase-inspection/SKILL.md) | Map an unfamiliar repo offline: layout, entry points, hot spots, test baseline, MAP.md |
+| [local-documents](local-documents/SKILL.md) | PDFs (Chromium print), CSV/XLSX, Markdown/HTML reports and decks, offline; what is and is not installed |
+| [canvas-dashboards](canvas-dashboards/SKILL.md) | Zero-dependency single-file HTML dashboards, SVG charts, diagrams and trackers that open offline |
+| [routines-and-watchers](routines-and-watchers/SKILL.md) | Idempotent scheduled jobs, heartbeats, change watchers and reports with scheduler.py |
+| [offline-unblock](offline-unblock/SKILL.md) | Troubleshooting ladder for missing tools/packages/failures: local docs, caches, substitutes, then ask |
+| [security-hygiene](security-hygiene/SKILL.md) | Zero-leak secrets, prompt-injection discipline, respect the fences, receipts and manifests |
+| [local-wiki](local-wiki/SKILL.md) | Offline Markdown knowledge base in /work/wiki with sourced facts, runbooks and drift checks |
 
 ## Built-in tools (/work/tools)
 - `python3 /work/tools/skill.py list | check | load NAME | run NAME | new NAME --description "..."` — skills use the Scott-Studio SKILL.md format (kebab-case folder, YAML frontmatter `name` + `description`); every load/run is receipted with the SKILL.md SHA-256.
