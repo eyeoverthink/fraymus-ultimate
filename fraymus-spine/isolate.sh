@@ -15,3 +15,10 @@ for c in fraymus-litellm fraymus-pgvector fraymus-crawl4ai fraymus-browserless f
     docker network disconnect fraymus_agent "$c" && echo "detached $c from fraymus_agent"
   fi
 done
+# Keep the admin's bridge to fraymus-memory (wire-maestro-mcp.sh) after an admin redeploy. The admin is not on
+# fraymus_agent, and the DROP above still covers its fraymus-spine address.
+if [ -n "${FRAYMUS_ADMIN_MEMORY_BRIDGE:-}" ] || grep -qs '"hindsight"' /opt/project-nomad/storage/mcp/servers.json; then
+  if docker inspect nomad_admin >/dev/null 2>&1 && ! docker inspect nomad_admin --format '{{json .NetworkSettings.Networks}}' | grep -q '"fraymus-spine"'; then
+    docker network connect fraymus-spine nomad_admin && echo "attached nomad_admin to fraymus-spine (Hindsight MCP bridge)"
+  fi
+fi

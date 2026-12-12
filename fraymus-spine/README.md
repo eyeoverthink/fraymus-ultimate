@@ -76,3 +76,14 @@ MCP (streamable HTTP, per bank): `http://localhost:8890/mcp/fraymus/` with heade
   to the fraymus-spine subnet (covers published ports too). fraymus-home runs it from `/usr/local/sbin/fraymus-agent-net.sh`
   (as `/usr/local/sbin/fraymus-spine-isolate.sh`) every 2 minutes.
 - `.env` and `data/` are gitignored.
+
+## Maestro: Hindsight as admin-side MCP tools
+`sudo ./wire-maestro-mcp.sh` (idempotent) gives Maestro `mcp__hindsight__recall` / `reflect` / `retain` (plus read-only
+memory, mental-model and tag lookups; no delete/clear tools) on bank `fraymus` (`HINDSIGHT_MCP_BANK` to change it):
+- attaches `nomad_admin` to the `fraymus-spine` network so the admin reaches `http://fraymus-memory:8888/mcp/fraymus/`;
+- merges a `hindsight` entry (Bearer `HINDSIGHT_API_MCP_AUTH_TOKEN` from `.env`) into NOMAD's own
+  `/opt/project-nomad/storage/mcp/servers.json` (`NOMAD_STORAGE`), atomically, mode 600. The token is never printed and never
+  written to the Maestro workspace (`/root/fraymus-workspace` is mounted into the sandbox).
+`isolate.sh` re-attaches the admin after a redeploy whenever that entry exists. The admin is not on `fraymus_agent`, and the
+`fraymus_agent -> fraymus-spine` DROP also covers the admin's spine address, so the sandbox still cannot reach Hindsight.
+Check: `curl -s 'http://127.0.0.1:8085/api/agent/status?force=1'` lists `hindsight` as available with its tools.
