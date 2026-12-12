@@ -31,6 +31,7 @@ import CreatorPacksController from '#controllers/creator_packs_controller'
 import ZimController from '#controllers/zim_controller'
 import FraymusMirrorController from '#controllers/fraymus_mirror_controller'
 import FraymusSuiteController from '#controllers/fraymus_suite_controller'
+import EcsController from '#controllers/ecs_controller'
 import router from '@adonisjs/core/services/router'
 import transmit from '@adonisjs/transmit/services/main'
 import { documented } from '#start/openapi/documented'
@@ -386,6 +387,21 @@ router.post('/api/mirror/skills/:ns/:name', [FraymusMirrorController, 'invoke'])
 router.get('/api/mirror/receipts', [FraymusMirrorController, 'receipts'])
 // MCP Server Bridge (JSON-RPC 2.0): tools/list + tools/call over the mirror skills, signed grant enforced
 router.post('/api/mirror/mcp', [FraymusMirrorController, 'mcp'])
+// FRAYMUS ECS Registry & Entity Composer (patch 19): catalog and planning are read-only; spawn, confirmations and
+// dry-run change state and need the Mirror operator token (FRAYMUS_MIRROR_ADMIN_TOKEN), checked in the controller
+router
+  .group(() => {
+    router.get('/components', [EcsController, 'components'])
+    router.get('/blueprints', [EcsController, 'blueprints'])
+    router.post('/compose', [EcsController, 'compose'])
+    router.post('/plan', [EcsController, 'plan'])
+    router.get('/entities', [EcsController, 'entities'])
+    router.get('/entities/:id', [EcsController, 'show'])
+    router.post('/entities', [EcsController, 'spawn'])
+    router.post('/confirmations', [EcsController, 'requestConfirmation'])
+    router.post('/dry-run', [EcsController, 'dryRun'])
+  })
+  .prefix('/api/ecs')
 router.get('/v1/models', [FraymusMirrorController, 'models'])
 router.post('/v1/chat/completions', [FraymusMirrorController, 'chat'])
 
