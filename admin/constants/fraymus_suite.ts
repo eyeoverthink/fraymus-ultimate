@@ -4,7 +4,7 @@
 // seeded services would give the same containers two owners. Links are built from the browser's current
 // hostname + port at render time, so the same build works on fraymus-home, localhost, or any future host.
 
-export type FraymusSuiteCategory = 'core' | 'dev' | 'ops' | 'files' | 'design'
+export type FraymusSuiteCategory = 'core' | 'dev' | 'ops' | 'files' | 'design' | 'spine'
 
 export interface FraymusSuiteApp {
   id: string
@@ -21,6 +21,8 @@ export interface FraymusSuiteApp {
   sourceRepo?: string
   /** First-login hint shown on the card (never a secret value) */
   loginHint?: string
+  /** true when the port is an API / database, not a page to open in a browser */
+  apiOnly?: boolean
 }
 
 export const FRAYMUS_SUPPLY_NETWORK = 'fraymus-supply'
@@ -31,6 +33,7 @@ export const FRAYMUS_SUITE_CATEGORY_LABELS: Record<FraymusSuiteCategory, string>
   ops: 'Monitoring',
   files: 'Files',
   design: 'Design',
+  spine: 'Core Agency Spine',
 }
 
 export const FRAYMUS_CORE_APPS: FraymusSuiteApp[] = [
@@ -108,7 +111,73 @@ export const FRAYMUS_SUPPLY_APPS: FraymusSuiteApp[] = [
   },
 ]
 
-export const FRAYMUS_SUITE_APPS: FraymusSuiteApp[] = [...FRAYMUS_CORE_APPS, ...FRAYMUS_SUPPLY_APPS]
+// Phase 1 Core Agency Spine: fraymus-spine/docker-compose.yml on its own fraymus-spine network.
+export const FRAYMUS_SPINE_NETWORK = 'fraymus-spine'
+
+export const FRAYMUS_SPINE_APPS: FraymusSuiteApp[] = [
+  {
+    id: 'litellm',
+    name: 'LiteLLM Synapse Bus',
+    description: 'OpenAI-compatible router: local Ollama -> Gemini -> offline, with spend guards and model attribution',
+    category: 'spine',
+    port: 4000,
+    container: 'fraymus-litellm',
+    poweredBy: 'LiteLLM',
+    sourceRepo: 'https://github.com/BerriAI/litellm',
+    loginHint: 'Bearer LITELLM_MASTER_KEY from fraymus-spine/.env',
+    apiOnly: true,
+  },
+  {
+    id: 'pgvector',
+    name: 'PostgreSQL + pgvector',
+    description: 'Provenance ledger, Ouroboros run history and local RAG embeddings',
+    category: 'spine',
+    port: 5433,
+    container: 'fraymus-pgvector',
+    poweredBy: 'PostgreSQL 16 + pgvector',
+    sourceRepo: 'https://github.com/pgvector/pgvector',
+    loginHint: 'POSTGRES_USER / POSTGRES_PASSWORD from fraymus-spine/.env (localhost only)',
+    apiOnly: true,
+  },
+  {
+    id: 'crawl4ai',
+    name: 'Crawl4AI',
+    description: 'Full-page markdown scraper for private Deep Research (pairs with SearXNG)',
+    category: 'spine',
+    port: 11235,
+    container: 'fraymus-crawl4ai',
+    poweredBy: 'Crawl4AI',
+    sourceRepo: 'https://github.com/unclecode/crawl4ai',
+    loginHint: 'Bearer CRAWL4AI_API_TOKEN from fraymus-spine/.env (localhost only)',
+    apiOnly: true,
+  },
+  {
+    id: 'browserless',
+    name: 'Browserless Chromium',
+    description: 'Remote Playwright/CDP browser for real Browser Use',
+    category: 'spine',
+    port: 3002,
+    container: 'fraymus-browserless',
+    poweredBy: 'Browserless',
+    sourceRepo: 'https://github.com/browserless/browserless',
+    loginHint: '?token=BROWSERLESS_TOKEN from fraymus-spine/.env',
+    apiOnly: true,
+  },
+]
+
+export const FRAYMUS_SPINE_CONTAINERS: string[] = FRAYMUS_SPINE_APPS.map((a) => a.container!).filter(Boolean)
+
+export const FRAYMUS_SUITE_APPS: FraymusSuiteApp[] = [...FRAYMUS_CORE_APPS, ...FRAYMUS_SUPPLY_APPS, ...FRAYMUS_SPINE_APPS]
+
+export type ContainerHealth = 'healthy' | 'unhealthy' | 'starting' | 'none'
+/** Docker health from a container Status string, e.g. "Up 5 minutes (healthy)". */
+export function containerHealth(status: string | null | undefined): ContainerHealth {
+  const s = String(status ?? '')
+  if (/\(healthy\)/.test(s)) return 'healthy'
+  if (/\(unhealthy\)/.test(s)) return 'unhealthy'
+  if (/health: starting/.test(s)) return 'starting'
+  return 'none'
+}
 
 export const FRAYMUS_SUPPLY_CONTAINERS: string[] = FRAYMUS_SUPPLY_APPS.map((a) => a.container!).filter(Boolean)
 

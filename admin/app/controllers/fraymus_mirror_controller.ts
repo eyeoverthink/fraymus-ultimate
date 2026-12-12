@@ -8,12 +8,14 @@
  *   POST /api/mirror/handoff             operator approval: a signed SVA handoff for one code run
  *   POST /api/mirror/skills/:ns/:name    invoke a skill through the ToolDispatcher ({ grant, input, correlationId })
  *   GET  /api/mirror/receipts            receipt feed + chain verification
+ *   POST /api/mirror/mcp                 MCP Server Bridge (JSON-RPC 2.0; grant via _meta or x-fraymus-grant header)
  *   GET  /v1/models, POST /v1/chat/completions   OpenAI-compatible, proxied to the local Ollama (503 NOT CONNECTED)
  */
 import type { HttpContext } from '@adonisjs/core/http'
 import { Readable } from 'node:stream'
 import { createMirror, realDeps, type Mirror } from '../utils/fraymus_mirror/index.js'
 import { MIRROR_PANEL_HTML } from '../utils/fraymus_mirror/panel.js'
+import { McpBridge, parseGrant } from '../utils/fraymus_mirror/mcp_bridge.js'
 
 let mirrorPromise: Promise<Mirror> | null = null
 function mirror(): Promise<Mirror> {
@@ -76,6 +78,15 @@ export default class FraymusMirrorController {
     const limit = Math.min(200, Math.max(1, Number(request.input('limit')) || 30))
     const lines = await m.chain.lines()
     return { verify: await m.chain.verify(), feed: lines.slice(-limit).reverse().map((l) => JSON.parse(l)) }
+  }
+
+  async mcp({ request, response }: HttpContext) {
+    const m = await mirror()
+    const bridge = new McpBridge(m.dispatcher, { version: '1.0.0' })
+    const grant = parseGrant(request.header('x-fraymus-grant'))
+    const out = await bridge.handle(request.body(), { grant })
+    if (out === null) return response.status(202).send('')
+    return response.status(200).json(out)
   }
 
   async models({ response }: HttpContext) {

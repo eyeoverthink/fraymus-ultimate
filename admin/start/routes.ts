@@ -375,7 +375,8 @@ router.get('/api/agent/shell-receipts', [AgentStatusController, 'shellReceipts']
 
 // FRAYMUS Unsloth Mirror (mirror, not copy; no Unsloth code copied): panel, skill dispatcher, OpenAI-compatible API
 router.get('/mirror', [FraymusMirrorController, 'panel'])
-// Fraymus Suite: read-only status of the fraymus-supply compose stack (Gitea, Code-Server, Uptime Kuma, FileBrowser, Excalidraw)
+// Fraymus Suite: read-only status of the fraymus-supply (Gitea, Code-Server, Uptime Kuma, FileBrowser, Excalidraw)
+// and fraymus-spine (LiteLLM, pgvector, Crawl4AI, Browserless) compose stacks
 router.get('/api/fraymus-suite/status', [FraymusSuiteController, 'status'])
 router.get('/api/mirror/status', [FraymusMirrorController, 'status'])
 router.get('/api/mirror/skills', [FraymusMirrorController, 'skills'])
@@ -383,6 +384,8 @@ router.post('/api/mirror/grant', [FraymusMirrorController, 'grant'])
 router.post('/api/mirror/handoff', [FraymusMirrorController, 'handoff'])
 router.post('/api/mirror/skills/:ns/:name', [FraymusMirrorController, 'invoke'])
 router.get('/api/mirror/receipts', [FraymusMirrorController, 'receipts'])
+// MCP Server Bridge (JSON-RPC 2.0): tools/list + tools/call over the mirror skills, signed grant enforced
+router.post('/api/mirror/mcp', [FraymusMirrorController, 'mcp'])
 router.get('/v1/models', [FraymusMirrorController, 'models'])
 router.post('/v1/chat/completions', [FraymusMirrorController, 'chat'])
 

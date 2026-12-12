@@ -1,14 +1,20 @@
 import type { HttpContext } from '@adonisjs/core/http'
 import Docker from 'dockerode'
 import {
+  FRAYMUS_SPINE_APPS,
+  FRAYMUS_SPINE_CONTAINERS,
+  FRAYMUS_SPINE_NETWORK,
   FRAYMUS_SUPPLY_APPS,
   FRAYMUS_SUPPLY_CONTAINERS,
   FRAYMUS_SUPPLY_NETWORK,
+  containerHealth,
+  type FraymusSuiteApp,
 } from '../../constants/fraymus_suite.js'
 
 /**
  * Fraymus Ultimate: read-only status of the fraymus-supply compose stack (Gitea, Code-Server, Uptime Kuma,
- * FileBrowser, Excalidraw) for the Fraymus Suite row and Supply Depot. It only lists containers by name; it never
+ * FileBrowser, Excalidraw) and, under 'spine', the Phase 1 fraymus-spine stack (LiteLLM, pgvector, Crawl4AI,
+ * Browserless) for the Fraymus Suite row and Supply Depot. It only lists containers by name; it never
  * starts, stops or creates anything (the stack is owned by fraymus-supply/docker-compose.yml).
  *   GET /api/fraymus-suite/status
  */
@@ -19,7 +25,7 @@ export default class FraymusSuiteController {
       const list = await docker.listContainers({ all: true })
       const byName = new Map<string, Docker.ContainerInfo>()
       for (const c of list) for (const n of c.Names || []) byName.set(n.replace(/^\//, ''), c)
-      const apps = FRAYMUS_SUPPLY_APPS.map((app) => {
+      const row = (app: FraymusSuiteApp) => {
         const c = byName.get(app.container!)
         return {
           id: app.id,
@@ -29,12 +35,22 @@ export default class FraymusSuiteController {
           running: c?.State === 'running',
           state: c?.State ?? 'not installed',
           status: c?.Status ?? null,
+          health: containerHealth(c?.Status),
           networks: c ? Object.keys(c.NetworkSettings?.Networks || {}) : [],
         }
-      })
-      return response.ok({ docker: true, network: FRAYMUS_SUPPLY_NETWORK, containers: FRAYMUS_SUPPLY_CONTAINERS, apps })
+      }
+      const apps = FRAYMUS_SUPPLY_APPS.map(row)
+      const spineApps = FRAYMUS_SPINE_APPS.map(row)
+      const spine = {
+        network: FRAYMUS_SPINE_NETWORK,
+        containers: FRAYMUS_SPINE_CONTAINERS,
+        healthy: spineApps.filter((a) => a.running && a.health !== 'unhealthy' && a.health !== 'starting').length,
+        total: spineApps.length,
+        apps: spineApps,
+      }
+      return response.ok({ docker: true, network: FRAYMUS_SUPPLY_NETWORK, containers: FRAYMUS_SUPPLY_CONTAINERS, apps, spine })
     } catch (e: any) {
-      return response.ok({ docker: false, network: FRAYMUS_SUPPLY_NETWORK, error: 'Docker not reachable', apps: [] })
+      return response.ok({ docker: false, network: FRAYMUS_SUPPLY_NETWORK, error: 'Docker not reachable', apps: [], spine: { network: FRAYMUS_SPINE_NETWORK, apps: [] } })
     }
   }
 }

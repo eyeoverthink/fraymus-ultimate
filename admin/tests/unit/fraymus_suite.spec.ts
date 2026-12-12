@@ -7,6 +7,7 @@ import {
   FRAYMUS_SUPPLY_NETWORK,
   fraymusSuiteHref,
 } from '../../constants/fraymus_suite.js'
+import { FRAYMUS_SPINE_APPS, FRAYMUS_SPINE_CONTAINERS, FRAYMUS_SPINE_NETWORK, FRAYMUS_SUITE_APPS, containerHealth } from '../../constants/fraymus_suite.js'
 
 test('fraymus-supply registry: the five tools, their containers and ports', () => {
   assert.deepEqual(
@@ -31,4 +32,31 @@ test('fraymus suite links follow the current host', () => {
   assert.equal(fraymusSuiteHref(gitea, '::1'), 'http://[::1]:3000')
   assert.equal(fraymusSuiteHref(FRAYMUS_CORE_APPS[0], 'anything'), '/mirror')
   assert.ok(FRAYMUS_SUPPLY_APPS.every((a) => !/password\s*[:=]/i.test(a.loginHint || '')))
+})
+
+test('fraymus-spine registry: the four Phase 1 services, containers and clean ports', () => {
+  assert.deepEqual(
+    FRAYMUS_SPINE_APPS.map((a) => [a.id, a.container, a.port]),
+    [
+      ['litellm', 'fraymus-litellm', 4000],
+      ['pgvector', 'fraymus-pgvector', 5433],
+      ['crawl4ai', 'fraymus-crawl4ai', 11235],
+      ['browserless', 'fraymus-browserless', 3002],
+    ]
+  )
+  assert.equal(FRAYMUS_SPINE_NETWORK, 'fraymus-spine')
+  assert.equal(FRAYMUS_SPINE_CONTAINERS.length, 4)
+  const taken = [8085, 8090, 8100, 8200, 8310, 11434, 11435, 3000, 2222, 8443, 3001, 8086, 8087]
+  for (const a of FRAYMUS_SPINE_APPS) assert.ok(!taken.includes(a.port!), `${a.id} port ${a.port} collides`)
+  const ports = FRAYMUS_SUITE_APPS.filter((a) => a.port).map((a) => a.port)
+  assert.equal(new Set(ports).size, ports.length, 'no duplicate ports across the suite')
+  assert.ok(FRAYMUS_SPINE_APPS.every((a) => a.apiOnly && !/password\s*[:=]|sk-[a-z0-9]/i.test(a.loginHint || '')))
+})
+
+test('container health parsed from docker status', () => {
+  assert.equal(containerHealth('Up 5 minutes (healthy)'), 'healthy')
+  assert.equal(containerHealth('Up 1 minute (unhealthy)'), 'unhealthy')
+  assert.equal(containerHealth('Up 3 seconds (health: starting)'), 'starting')
+  assert.equal(containerHealth('Up 2 hours'), 'none')
+  assert.equal(containerHealth(null), 'none')
 })

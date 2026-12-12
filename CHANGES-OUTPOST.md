@@ -478,3 +478,32 @@ Ultimate. Kept on purpose: Project NOMAD attribution (legal, support, footer, si
 the NOMAD Score / community leaderboard (upstream's metric), and every internal identifier (container, database,
 volume and env names such as `nomad_admin`, `NOMAD_STORAGE_PATH`). Theme tokens `--fraymus-*` (bg, surface,
 surface-2, border, text, muted, accent, accent-strong, ok, warn) in `inertia/css/app.css` with light and dark values.
+
+## 21. Phase 1 Core Agency Spine (fraymus-spine), MCP Server Bridge, Phase 2/3 templates
+
+**fraymus-spine/** (new): LiteLLM Proxy (`fraymus-litellm`, :4000), PostgreSQL 16 + pgvector (`fraymus-pgvector`,
+127.0.0.1:5433), Crawl4AI (`fraymus-crawl4ai`, 127.0.0.1:11235) and Browserless Chromium (`fraymus-browserless`, :3002)
+on their own `fraymus-spine` bridge, all with healthchecks. `litellm_config.yaml`: `fraymus-local` (host Ollama via
+`host.docker.internal`, `OLLAMA_API_BASE`) -> `fraymus-gemini` (only with `GEMINI_API_KEY`, rpm 10) -> `fraymus-offline`
+(a real HTTP error, never a fake answer); global spend guard `LITELLM_MAX_BUDGET_USD` / 30d with spend logs in a
+`litellm` database; `x-litellm-model-*` attribution headers. `init-pgvector.sql`: `vector` extension,
+`provenance_ledger`, `ouroboros_runs`, `rag_chunks` (`vector(768)`, HNSW). `prep.sh` writes a mode-600 `.env` with
+generated `LITELLM_MASTER_KEY`, `POSTGRES_PASSWORD`, `BROWSERLESS_TOKEN`, `CRAWL4AI_API_TOKEN` (never printed) and
+finds the local Ollama port. `isolate.sh` drops fraymus_agent -> fraymus-spine in DOCKER-USER (fraymus-home runs it
+from fraymus-agent-net.sh). No /etc/timezone mounts; `TZ`, `SPINE_HOST`, `SPINE_BIND`, `SPINE_PRIVATE_BIND` from `.env`.
+
+**MCP Server Bridge:** `app/utils/fraymus_mirror/mcp_bridge.ts`, a dependency-free JSON-RPC 2.0 MCP server
+(`initialize`, `ping`, `tools/list`, `tools/call`, batches) exposing the mirror's 17 skills in 12 namespaces as
+`<namespace>__<name>` tools. Every call goes through the ToolDispatcher, so the signed PermissionGrant is enforced
+(no grant / forged grant / missing scope = BLOCKED, receipted); the bridge never mints a grant. HTTP:
+`POST /api/mirror/mcp` (grant in `params._meta["fraymus/grant"]` or the `x-fraymus-grant` header). stdio:
+`tools/fraymus-mcp.mjs` (relay; grant from `FRAYMUS_MCP_GRANT_FILE`). `fraymus start` agent configs now include the
+MCP connection snippet. Tests: `tests/unit/mcp_bridge.spec.ts`.
+
+**Fraymus Suite:** `FRAYMUS_SPINE_APPS` + `containerHealth()` in `constants/fraymus_suite.ts`; `GET
+/api/fraymus-suite/status` adds a `spine` section (state, Docker health, networks, healthy/total); Supply Depot shows a
+"Fraymus Spine" section (status only, API services have no links). `fraymus-supply/docker-compose.yml` is now tracked
+(the root .gitignore had hidden it).
+
+**fraymus-media/** and **fraymus-train/** (templates, not started): ComfyUI (gpu profile), Speaches faster-whisper +
+Kokoro (audio), Blender bpy + FFmpeg worker (worker); Unsloth CUDA (train) and opt-in cloudflared (tunnel).

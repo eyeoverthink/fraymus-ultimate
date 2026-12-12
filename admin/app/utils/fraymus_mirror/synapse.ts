@@ -37,7 +37,8 @@ export function agentConfig(agent: string, model: string, baseUrl: string) {
     hermes: { launch: 'hermes', note: 'Reads OPENAI_BASE_URL / OPENAI_API_KEY / OPENAI_MODEL.' },
     openclaw: { launch: 'openclaw', note: 'Reads OPENAI_BASE_URL / OPENAI_API_KEY / OPENAI_MODEL.' },
   }
-  return { env, ...notes[agent] }
+  const mcp = { command: 'node', args: ['tools/fraymus-mcp.mjs'], env: { FRAYMUS_URL: baseUrl.replace(/\/v1\/?$/, ''), FRAYMUS_MCP_GRANT_FILE: '~/.fraymus/grant.json' } }
+  return { env, ...notes[agent], mcp }
 }
 
 export class Synapse {

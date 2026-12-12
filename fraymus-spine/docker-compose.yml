@@ -1,0 +1,104 @@
+# fraymus-spine: Phase 1 Core Agency Spine for Fraymus Ultimate.
+# LiteLLM (Synapse Bus) + PostgreSQL/pgvector (provenance ledger, Ouroboros runs, RAG) + Crawl4AI + Browserless.
+# Own bridge network "fraymus-spine"; never fraymus_agent or project-nomad_default. Secrets only from .env (prep.sh).
+# Host-agnostic: no /etc/timezone mounts; TZ from .env; bind addresses configurable.
+name: fraymus-spine
+
+services:
+  litellm:
+    image: ${LITELLM_IMAGE:-ghcr.io/berriai/litellm:main-stable}
+    container_name: fraymus-litellm
+    restart: unless-stopped
+    command: ["--config", "/app/config.yaml", "--port", "4000"]
+    environment:
+      - TZ=${TZ:-UTC}
+      - LITELLM_MASTER_KEY=${LITELLM_MASTER_KEY:?run ./prep.sh to create .env}
+      - DATABASE_URL=postgresql://${POSTGRES_USER:-fraymus}:${POSTGRES_PASSWORD:?run ./prep.sh}@fraymus-pgvector:5432/litellm
+      - STORE_MODEL_IN_DB=False
+      - OLLAMA_API_BASE=${OLLAMA_API_BASE:-http://host.docker.internal:11434}
+      - FRAYMUS_LOCAL_MODEL=${FRAYMUS_LOCAL_MODEL:-ollama_chat/llama3.1:8b}
+      - FRAYMUS_GEMINI_MODEL=${FRAYMUS_GEMINI_MODEL:-gemini/gemini-2.5-flash}
+      - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+      - LITELLM_MAX_BUDGET_USD=${LITELLM_MAX_BUDGET_USD:-5}
+      - LITELLM_TELEMETRY=False
+    volumes:
+      - ./litellm_config.yaml:/app/config.yaml:ro
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "${SPINE_BIND:-0.0.0.0}:${LITELLM_PORT:-4000}:4000"
+    depends_on:
+      pgvector:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:4000/health/liveliness', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 120s
+    networks: [fraymus-spine]
+
+  pgvector:
+    image: ${PGVECTOR_IMAGE:-pgvector/pgvector:pg16}
+    container_name: fraymus-pgvector
+    restart: unless-stopped
+    environment:
+      - TZ=${TZ:-UTC}
+      - POSTGRES_USER=${POSTGRES_USER:-fraymus}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:?run ./prep.sh}
+      - POSTGRES_DB=${POSTGRES_DB:-fraymus}
+    volumes:
+      - ./data/pgvector:/var/lib/postgresql/data
+      - ./init-pgvector.sql:/docker-entrypoint-initdb.d/10-init-pgvector.sql:ro
+    ports:
+      - "${SPINE_PRIVATE_BIND:-127.0.0.1}:${PGVECTOR_PORT:-5433}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-fraymus} -d ${POSTGRES_DB:-fraymus}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks: [fraymus-spine]
+
+  crawl4ai:
+    image: ${CRAWL4AI_IMAGE:-unclecode/crawl4ai:latest}
+    container_name: fraymus-crawl4ai
+    restart: unless-stopped
+    shm_size: 1g
+    environment:
+      - TZ=${TZ:-UTC}
+      # Crawl4AI only listens beyond the container's loopback when a token is set (its startup auth guard)
+      - CRAWL4AI_API_TOKEN=${CRAWL4AI_API_TOKEN:?run ./prep.sh}
+      - GUNICORN_BIND=0.0.0.0:11235
+    ports:
+      - "${SPINE_PRIVATE_BIND:-127.0.0.1}:${CRAWL4AI_PORT:-11235}:11235"
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:11235/health', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+    networks: [fraymus-spine]
+
+  browserless:
+    image: ${BROWSERLESS_IMAGE:-ghcr.io/browserless/chromium:latest}
+    container_name: fraymus-browserless
+    restart: unless-stopped
+    environment:
+      - TZ=${TZ:-UTC}
+      - TOKEN=${BROWSERLESS_TOKEN:?run ./prep.sh}
+      - CONCURRENT=${BROWSERLESS_CONCURRENT:-5}
+      - TIMEOUT=${BROWSERLESS_TIMEOUT_MS:-120000}
+    ports:
+      - "${SPINE_BIND:-0.0.0.0}:${BROWSERLESS_PORT:-3002}:3000"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:3000/pressure?token='+process.env.TOKEN).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+    networks: [fraymus-spine]
+
+networks:
+  fraymus-spine:
+    name: fraymus-spine
+    driver: bridge

@@ -1,0 +1,45 @@
+# fraymus-train: Phase 3 Training & Remote (TEMPLATE - not started on fraymus-home yet).
+# Unsloth (CUDA) for LoRA / QLoRA / GRPO / DPO + GGUF/FP8 export, and an opt-in Cloudflare Tunnel.
+#   docker compose --profile train up -d      # NVIDIA GPU + nvidia-container-toolkit
+#   docker compose --profile tunnel up -d     # needs CLOUDFLARE_TUNNEL_TOKEN in .env; put auth in front of anything exposed
+name: fraymus-train
+
+services:
+  unsloth:
+    profiles: ["train"]
+    image: ${UNSLOTH_IMAGE:-unsloth/unsloth:latest}
+    container_name: fraymus-unsloth
+    restart: unless-stopped
+    environment:
+      - TZ=${TZ:-UTC}
+      - JUPYTER_PASSWORD=${UNSLOTH_JUPYTER_PASSWORD:?run ./prep.sh}
+    volumes:
+      - ${TRAIN_WORK_DIR:-./data/work}:/workspace/work
+      - ${TRAIN_MODELS_DIR:-./data/models}:/workspace/models
+    ports:
+      - "${TRAIN_PRIVATE_BIND:-127.0.0.1}:${UNSLOTH_JUPYTER_PORT:-8888}:8888"
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    networks: [fraymus-train]
+
+  cloudflared:
+    profiles: ["tunnel"]
+    image: ${CLOUDFLARED_IMAGE:-cloudflare/cloudflared:latest}
+    container_name: fraymus-cloudflared
+    restart: unless-stopped
+    command: ["tunnel", "--no-autoupdate", "run"]
+    environment:
+      - TUNNEL_TOKEN=${CLOUDFLARE_TUNNEL_TOKEN:?set CLOUDFLARE_TUNNEL_TOKEN in .env to use the tunnel profile}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks: [fraymus-train]
+
+networks:
+  fraymus-train:
+    name: fraymus-train
+    driver: bridge
