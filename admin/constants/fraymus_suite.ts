@@ -165,6 +165,18 @@ export const FRAYMUS_SPINE_APPS: FraymusSuiteApp[] = [
     loginHint: '?token=BROWSERLESS_TOKEN from fraymus-spine/.env',
     apiOnly: true,
   },
+  {
+    id: 'memory',
+    name: 'Hindsight Memory',
+    description: 'Agent memory (retain / recall / reflect) over REST + MCP, on pgvector and LiteLLM (Hindsight by Vectorize AI, MIT)',
+    category: 'spine',
+    port: 8890,
+    container: 'fraymus-memory',
+    poweredBy: 'Hindsight 1.3.2 (Vectorize AI, MIT)',
+    sourceRepo: 'https://github.com/vectorize-io/hindsight',
+    loginHint: 'Bearer HINDSIGHT_API_KEY (REST) / HINDSIGHT_API_MCP_AUTH_TOKEN (MCP) from fraymus-spine/.env; UI on 8891 (localhost only)',
+    apiOnly: true,
+  },
 ]
 
 export const FRAYMUS_SPINE_CONTAINERS: string[] = FRAYMUS_SPINE_APPS.map((a) => a.container!).filter(Boolean)

@@ -10,7 +10,7 @@ iptables -S DOCKER-USER | grep -- '--comment fraymus-spine' | sed 's/^-A /-D /' 
 iptables -I DOCKER-USER -s "$AG" -d "$SN" -m conntrack --ctstate NEW -m comment --comment fraymus-spine -j DROP
 echo "DOCKER-USER: drop $AG -> $SN (fraymus_agent -> fraymus-spine)"
 # Never let a spine container join the sandbox network
-for c in fraymus-litellm fraymus-pgvector fraymus-crawl4ai fraymus-browserless; do
+for c in fraymus-litellm fraymus-pgvector fraymus-crawl4ai fraymus-browserless fraymus-memory; do
   if docker inspect "$c" --format '{{json .NetworkSettings.Networks}}' 2>/dev/null | grep -q '"fraymus_agent"'; then
     docker network disconnect fraymus_agent "$c" && echo "detached $c from fraymus_agent"
   fi

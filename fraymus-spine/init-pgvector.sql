@@ -43,5 +43,8 @@ CREATE TABLE IF NOT EXISTS rag_chunks (
 );
 CREATE INDEX IF NOT EXISTS rag_chunks_embedding_idx ON rag_chunks USING hnsw (embedding vector_cosine_ops);
 
+-- Hindsight (fraymus-memory) gets its own role + database "hindsight" from init-hindsight.sh (needs the generated
+-- HINDSIGHT_DB_PASSWORD, so it is not in this file).
+
 -- Separate database for LiteLLM's spend/budget tables.
 SELECT 'CREATE DATABASE litellm' WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'litellm')\gexec

@@ -34,7 +34,7 @@ test('fraymus suite links follow the current host', () => {
   assert.ok(FRAYMUS_SUPPLY_APPS.every((a) => !/password\s*[:=]/i.test(a.loginHint || '')))
 })
 
-test('fraymus-spine registry: the four Phase 1 services, containers and clean ports', () => {
+test('fraymus-spine registry: the Phase 1 services + Hindsight memory, containers and clean ports', () => {
   assert.deepEqual(
     FRAYMUS_SPINE_APPS.map((a) => [a.id, a.container, a.port]),
     [
@@ -42,10 +42,11 @@ test('fraymus-spine registry: the four Phase 1 services, containers and clean po
       ['pgvector', 'fraymus-pgvector', 5433],
       ['crawl4ai', 'fraymus-crawl4ai', 11235],
       ['browserless', 'fraymus-browserless', 3002],
+      ['memory', 'fraymus-memory', 8890],
     ]
   )
   assert.equal(FRAYMUS_SPINE_NETWORK, 'fraymus-spine')
-  assert.equal(FRAYMUS_SPINE_CONTAINERS.length, 4)
+  assert.equal(FRAYMUS_SPINE_CONTAINERS.length, 5)
   const taken = [8085, 8090, 8100, 8200, 8310, 11434, 11435, 3000, 2222, 8443, 3001, 8086, 8087]
   for (const a of FRAYMUS_SPINE_APPS) assert.ok(!taken.includes(a.port!), `${a.id} port ${a.port} collides`)
   const ports = FRAYMUS_SUITE_APPS.filter((a) => a.port).map((a) => a.port)
@@ -75,5 +76,5 @@ test('fraymus-media and fraymus-train registries: containers, networks, no port 
   assert.equal(FRAYMUS_MEDIA_CONTAINERS.length + FRAYMUS_TRAIN_CONTAINERS.length, 5)
   const ports = FRAYMUS_SUITE_APPS.filter((a) => a.port).map((a) => a.port)
   assert.equal(new Set(ports).size, ports.length)
-  for (const p of [8085, 8090, 8100, 8200, 8310, 11434, 11435, 18188]) assert.ok(!ports.includes(p))
+  for (const p of [8085, 8090, 8100, 8200, 8310, 11434, 11435, 18188, 8891]) assert.ok(!ports.includes(p))
 })

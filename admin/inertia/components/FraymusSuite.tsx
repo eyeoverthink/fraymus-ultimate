@@ -5,6 +5,7 @@ import { useQuery } from '@tanstack/react-query'
 import {
   IconBrandGit,
   IconBrowser,
+  IconBrain,
   IconBrush,
   IconCode,
   IconDatabase,
@@ -42,6 +43,7 @@ const ICONS: Record<string, React.ComponentType<{ size?: number; className?: str
   'pgvector': IconDatabase,
   'crawl4ai': IconSpider,
   'browserless': IconBrowser,
+  'memory': IconBrain,
 }
 
 export function useFraymusSuiteStatus() {
@@ -149,12 +151,12 @@ export function FraymusSpineSection() {
       <div className="fraymus-suite__header">
         <h2 className="text-xl font-bold">Fraymus Spine</h2>
         <p className="text-sm fraymus-muted">
-          Core Agency Spine: LiteLLM Synapse Bus, PostgreSQL + pgvector, Crawl4AI and Browserless. Run by
+          Core Agency Spine: LiteLLM Synapse Bus, PostgreSQL + pgvector, Crawl4AI, Browserless and Hindsight memory. Run by
           fraymus-spine/docker-compose.yml on the dedicated <code>{FRAYMUS_SPINE_NETWORK}</code> network.
           {data?.spine?.total ? ` ${data.spine.healthy ?? 0}/${data.spine.total} healthy.` : ''}
         </p>
       </div>
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 mt-3">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 mt-3">
         {FRAYMUS_SPINE_APPS.map((app) => (
           <SuiteCard key={app.id} app={app} status={data} detailed />
         ))}

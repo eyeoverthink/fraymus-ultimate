@@ -1,5 +1,6 @@
 # fraymus-spine: Phase 1 Core Agency Spine for Fraymus Ultimate.
-# LiteLLM (Synapse Bus) + PostgreSQL/pgvector (provenance ledger, Ouroboros runs, RAG) + Crawl4AI + Browserless.
+# LiteLLM (Synapse Bus) + PostgreSQL/pgvector (provenance ledger, Ouroboros runs, RAG) + Crawl4AI + Browserless
+# + Hindsight agent memory (fraymus-memory).
 # Own bridge network "fraymus-spine"; never fraymus_agent or project-nomad_default. Secrets only from .env (prep.sh).
 # Host-agnostic: no /etc/timezone mounts; TZ from .env; bind addresses configurable.
 name: fraymus-spine
@@ -47,9 +48,11 @@ services:
       - POSTGRES_USER=${POSTGRES_USER:-fraymus}
       - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:?run ./prep.sh}
       - POSTGRES_DB=${POSTGRES_DB:-fraymus}
+      - HINDSIGHT_DB_PASSWORD=${HINDSIGHT_DB_PASSWORD:?run ./prep.sh}
     volumes:
       - ./data/pgvector:/var/lib/postgresql/data
       - ./init-pgvector.sql:/docker-entrypoint-initdb.d/10-init-pgvector.sql:ro
+      - ./init-hindsight.sh:/docker-entrypoint-initdb.d/20-init-hindsight.sh:ro
     ports:
       - "${SPINE_PRIVATE_BIND:-127.0.0.1}:${PGVECTOR_PORT:-5433}:5432"
     healthcheck:
@@ -96,6 +99,54 @@ services:
       timeout: 10s
       retries: 5
       start_period: 30s
+    networks: [fraymus-spine]
+
+  memory:
+    # Hindsight v1.3.2 by Vectorize AI (MIT): agent memory (retain / recall / reflect) with REST + MCP.
+    # Uses fraymus-pgvector (database "hindsight", schema "hindsight") and LiteLLM; no bundled Ollama.
+    image: ${HINDSIGHT_IMAGE:-ghcr.io/vectorize-io/hindsight:1.3.2}
+    container_name: fraymus-memory
+    restart: unless-stopped
+    environment:
+      - TZ=${TZ:-UTC}
+      - HINDSIGHT_API_DATABASE_URL=postgresql://hindsight:${HINDSIGHT_DB_PASSWORD:?run ./prep.sh}@pgvector:5432/hindsight
+      - HINDSIGHT_API_DATABASE_SCHEMA=hindsight
+      - HINDSIGHT_API_LLM_PROVIDER=openai
+      - HINDSIGHT_API_LLM_BASE_URL=http://litellm:4000/v1
+      - HINDSIGHT_API_LLM_API_KEY=${LITELLM_MASTER_KEY:?run ./prep.sh}
+      - HINDSIGHT_API_LLM_MODEL=${HINDSIGHT_LLM_MODEL:-fraymus-local}
+      - HINDSIGHT_API_LLM_MAX_CONCURRENT=1
+      - HINDSIGHT_API_LLM_TIMEOUT=${HINDSIGHT_LLM_TIMEOUT:-300}
+      # Local embeddings + reranker on CPU so they never take RTX VRAM from Ollama / ComfyUI / Unsloth
+      - HINDSIGHT_API_EMBEDDINGS_PROVIDER=local
+      - HINDSIGHT_API_EMBEDDINGS_LOCAL_FORCE_CPU=true
+      - HINDSIGHT_API_RERANKER_PROVIDER=local
+      - HINDSIGHT_API_RERANKER_LOCAL_FORCE_CPU=true
+      # Auth strictly on: every REST call needs the API key; MCP needs the MCP token
+      - HINDSIGHT_API_TENANT_EXTENSION=hindsight_api.extensions.builtin.tenant:ApiKeyTenantExtension
+      - HINDSIGHT_API_TENANT_API_KEY=${HINDSIGHT_API_KEY:?run ./prep.sh}
+      - HINDSIGHT_API_MCP_ENABLED=true
+      - HINDSIGHT_API_MCP_AUTH_TOKEN=${HINDSIGHT_API_MCP_AUTH_TOKEN:?run ./prep.sh}
+      # Control-plane UI talks to the API with the key; the UI itself asks for HINDSIGHT_UI_ACCESS_KEY
+      - HINDSIGHT_CP_DATAPLANE_API_KEY=${HINDSIGHT_API_KEY:?run ./prep.sh}
+      - HINDSIGHT_CP_ACCESS_KEY=${HINDSIGHT_UI_ACCESS_KEY:?run ./prep.sh}
+      - HF_HOME=/home/hindsight/.cache/huggingface
+    volumes:
+      - ./data/hindsight-cache:/home/hindsight/.cache
+    ports:
+      - "${SPINE_PRIVATE_BIND:-127.0.0.1}:${HINDSIGHT_API_PORT:-8890}:8888"
+      - "${SPINE_PRIVATE_BIND:-127.0.0.1}:${HINDSIGHT_UI_PORT:-8891}:9999"
+    depends_on:
+      pgvector:
+        condition: service_healthy
+      litellm:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8888/health', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 10
+      start_period: 300s
     networks: [fraymus-spine]
 
 networks:
