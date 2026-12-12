@@ -29,6 +29,9 @@ loads one on demand; in a shell, `python3 /work/tools/skill.py load <name>`. Hou
 | [security-hygiene](security-hygiene/SKILL.md) | Zero-leak secrets, prompt-injection discipline, respect the fences, receipts and manifests |
 | [local-wiki](local-wiki/SKILL.md) | Offline Markdown knowledge base in /work/wiki with sourced facts, runbooks and drift checks |
 | [de-fraymed-protocol](de-fraymed-protocol/SKILL.md) | DE-FRAYMED contracts: Reflex/Deliberate envelopes, RFC 8785 JCS receipts, OutcomeVector gate, Persona Forge Modelfiles, Discovery Copilot to SOW; stdlib Python and Node, offline |
+| [tool-outcomes](tool-outcomes/SKILL.md) | Compact status=done\|unverified\|failed outcome lines (outcome.py) plus RFC 8785 JCS Evidence bundles with explicit unknowns (evidence.py) |
+| [durable-tasks](durable-tasks/SKILL.md) | Checkpoint long multi-round work in /work/tasks with atomic writes, hard round/time/restart budgets and waiting_quota (task_engine.py) |
+| [static-artifact-inspection](static-artifact-inspection/SKILL.md) | Read-only inspection of archives, manifests, licenses, source and SQLite schemas with stdlib Python/Node; evidence bundles; never runs the target |
 
 ## Built-in tools (/work/tools)
 - `python3 /work/tools/skill.py list | check | load NAME | run NAME | new NAME --description "..."` — skills use the Scott-Studio SKILL.md format (kebab-case folder, YAML frontmatter `name` + `description`); every load/run is receipted with the SKILL.md SHA-256.
@@ -36,6 +39,10 @@ loads one on demand; in a shell, `python3 /work/tools/skill.py load <name>`. Hou
 - `python3 /work/tools/scheduler.py add NAME --cmd "..." --every 3600` (or `--cron "0 9 * * *"`) / `list` / `run NAME` / `tick` — recurring jobs; the host runs `tick` every minute.
 - `python3 /work/tools/shot.py URL out.png` — headless Chromium screenshot + page title + console errors.
 - `python3 /work/tools/make_video.py --text "..." --title "..." --out /work/videos/x.mp4` — narrated, captioned MP4.
+- `python3 /work/tools/outcome.py format|parse|assert` — one-line `status=done|unverified|failed` facts for small models (@tool-outcomes).
+- `python3 /work/tools/evidence.py create|verify|hash-file|canon` — RFC 8785 JCS Evidence bundles with `unknowns[]` and hash chaining.
+- `python3 /work/tools/task_engine.py init|checkpoint|set-state|resume|list|show` — durable budgeted tasks in /work/tasks (@durable-tasks).
+- `python3 /work/tools/schedule_rules.py check|next|due` — pure-data once/interval/daily/weekly/monthly rules; missed runs detected, stale runs skipped.
 
 ## Limits that are real
 Every run is a fresh container: read-only system, user `nobody`, no capabilities, no Docker, no access to the
