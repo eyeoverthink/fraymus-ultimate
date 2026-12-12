@@ -2,11 +2,10 @@ import type { HttpContext } from '@adonisjs/core/http'
 import type { NextFn } from '@adonisjs/core/types/http'
 import { posix } from 'node:path'
 
-// origin: ['*'] in config/cors.ts never matches a real Origin header
-// (@adonisjs/cors only wildcards on the bare string origin: '*'), and a
-// global fix would also expose the write API since credentials: true is
-// set. Scope anonymous, read-only CORS to map tiles/assets and the one
-// JSON route another app actually reads, GET/HEAD/OPTIONS only.
+// Global CORS is limited to CORS_ORIGINS / the app URL origin (credentials: true).
+// Map tiles still need anonymous read-only CORS for cross-origin map clients.
+// Scope that to map tiles/assets and the one JSON route another app actually
+// reads, GET/HEAD/OPTIONS only.
 
 const MAP_ASSET_EXACT_PATHS = ['/api/maps/styles']
 const MAP_ASSET_PREFIXES = ['/pmtiles/', '/basemaps-assets/', '/storage/maps/']

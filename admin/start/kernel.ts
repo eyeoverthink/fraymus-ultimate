@@ -25,7 +25,7 @@ server.errorHandler(() => import('#exceptions/handler'))
 server.use([
   () => import('#middleware/container_bindings_middleware'),
   // Must precede @adonisjs/cors: it ends unmatched-origin preflights (#endPreFlight)
-  // before this middleware would ever see them, since origin: ['*'] never matches.
+  // before this middleware would ever see them when the request Origin is not allow-listed.
   () => import('#middleware/maps_cors_middleware'),
   () => import('@adonisjs/cors/cors_middleware'),
   () => import('@adonisjs/vite/vite_middleware'),
@@ -49,4 +49,6 @@ router.use([
  * Named middleware collection must be explicitly assigned to
  * the routes or the routes group.
  */
-export const middleware = router.named({})
+export const middleware = router.named({
+  mirrorOperatorAuth: () => import('#middleware/mirror_operator_auth_middleware'),
+})

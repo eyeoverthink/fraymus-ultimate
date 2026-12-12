@@ -47,9 +47,26 @@ export function resolveRoute(target: string): UiRoute | null {
 }
 
 // ── Human gate classification (@ClickOps) ─────────────────────────────────────────────────────────────────────────────
+/** Auto-Click starts OFF; operators must opt in. Persisted drawer state may still turn it on later. */
+export const DEFAULT_AUTO_CLICK = false
+
+/**
+ * Allowlist of labels that may auto-execute when Auto-Click is ON.
+ * Anything else is treated as state-changing and always pauses for a human click.
+ */
+export const SAFE_AUTO_CLICK_PATTERNS: { re: RegExp; label: string }[] = [
+  { re: /^(save|saved|saving|cancel|close|dismiss|back|previous|next|continue|ok|done|got it)$/i, label: 'safe-ui' },
+  { re: /^(refresh|reload|copy|copied|search|filter|sort|show|hide|expand|collapse|select|check|uncheck)$/i, label: 'safe-view' },
+  { re: /^(run\s+)?pre-?\s?flight(\s+checks?)?$/i, label: 'preflight' },
+  { re: /^(audit|inspect)(\s+(ux|ui|this\s+page|page|screen))?$/i, label: 'audit' },
+  // Common in-app tabs / nav labels (navigation itself is a separate step; these are tab clicks)
+  { re: /^(models|home|mirror|settings|chat|maestro|docs|maps|about|support|supply depot|updates|courses)$/i, label: 'tab-nav' },
+]
+
+/** Known destructive / state-changing phrases (used for a precise gate reason; anything not allowlisted is gated anyway). */
 export const HUMAN_GATE_KEYWORDS = [
   'promote', 'open github pr', 'clear history', 'delete', 'remove', 'reset', 'wipe', 'destroy', 'force', 'publish',
-  'deploy', 'uninstall', 'purge',
+  'deploy', 'uninstall', 'purge', 'apply update', 'stop service', 'restart', 'kill', 'trash',
 ] as const
 const GATE_PATTERNS: { re: RegExp; reason: string }[] = [
   { re: /\bpromot(e|es|ed|ing|ion)\b/, reason: 'promote' },
@@ -65,20 +82,52 @@ const GATE_PATTERNS: { re: RegExp; reason: string }[] = [
   { re: /\bdeploy(s|ed|ing|ment)?\b/, reason: 'deploy' },
   { re: /\buninstall(s|ed|ing)?\b/, reason: 'uninstall' },
   { re: /\bpurg(e|es|ed|ing)\b/, reason: 'purge' },
+  { re: /\bapply\b.*\b(update|updates|patch|upgrade)\b|\b(update|upgrade)\b.*\bapply\b|\bapply update\b/, reason: 'apply update' },
+  { re: /\bstop\b.*\b(service|container|server|app|process|stack)\b|\bstop service\b/, reason: 'stop service' },
+  { re: /\brestart(s|ed|ing)?\b/, reason: 'restart' },
+  { re: /\bkill(s|ed|ing)?\b/, reason: 'kill' },
+  { re: /\btrash\b|\bmove to trash\b/, reason: 'trash' },
   { re: /\b(erase|drop|truncate|revoke|overwrite|shut ?down)\b/, reason: 'irreversible' },
 ]
 
 export type GateVerdict = { requiresHumanGate: boolean; reason: string | null }
 
-/** Classify any label/command text. Destructive wording ALWAYS needs a human click; autoClick never changes that. */
+export function isSafeAutoClickLabel(text: string | null | undefined): boolean {
+  if (!text) return false
+  const t = String(text).toLowerCase().replace(/[_\s]+/g, ' ').trim()
+  if (!t) return false
+  return SAFE_AUTO_CLICK_PATTERNS.some((p) => p.re.test(t))
+}
+
+/** True when the text itself names a known irreversible / state-changing action (bare "Delete chat", "Promote"). */
+export function isKnownGatedPhrase(text: string | null | undefined): boolean {
+  if (!text) return false
+  const t = String(text).toLowerCase().replace(/[_\s]+/g, ' ')
+  if (/\bdata-ui-gate\s*=?\s*human\b/.test(t)) return true
+  return GATE_PATTERNS.some((p) => p.re.test(t))
+}
+
+/**
+ * Classify any label/command text.
+ * Allowlist of safe actions may auto-run when Auto-Click is ON; everything else (including Apply update,
+ * Stop service, Restart, Kill, Trash) ALWAYS needs a human click. autoClick never bypasses the gate.
+ */
 export function classifyClick(...texts: (string | null | undefined)[]): GateVerdict {
   for (const raw of texts) {
     if (!raw) continue
     const t = String(raw).toLowerCase().replace(/[_\s]+/g, ' ')
     if (/\bdata-ui-gate\s*=?\s*human\b/.test(t)) return { requiresHumanGate: true, reason: 'marked human-gated' }
+  }
+  for (const raw of texts) {
+    if (!raw) continue
+    const t = String(raw).toLowerCase().replace(/[_\s]+/g, ' ')
     for (const p of GATE_PATTERNS) if (p.re.test(t)) return { requiresHumanGate: true, reason: p.reason }
   }
-  return { requiresHumanGate: false, reason: null }
+  // Prefer the concrete clickable label (later args) when deciding allowlist membership.
+  for (let i = texts.length - 1; i >= 0; i--) {
+    if (isSafeAutoClickLabel(texts[i])) return { requiresHumanGate: false, reason: null }
+  }
+  return { requiresHumanGate: true, reason: 'state-changing' }
 }
 
 // ── Page snapshots handed in by the browser (or by tests) ─────────────────────────────────────────────────────────────
@@ -251,7 +300,8 @@ export function planUiCommand(input: string, context: UiContext): UiPlan {
     if ((m = FILL_WITH_RE.exec(c))) { plan.steps.push(bestFillSplit(c, m[1], m[2], ctx)); continue }
     if ((m = TYPE_INTO_RE.exec(c))) { plan.steps.push(fillStep(m[2], m[1], ctx)); continue }
     if ((m = CLICK_RE.exec(c)) || (m = RUN_RE.exec(c))) { plan.steps.push(clickStep(m[1], ctx)); continue }
-    if (classifyClick(c).requiresHumanGate) { plan.steps.push(clickStep(c, ctx)); continue } // bare "Delete chat", "Promote"
+    // Bare destructive phrases ("Delete chat", "Promote") become click steps; unknown prose stays unrecognized.
+    if (isKnownGatedPhrase(c)) { plan.steps.push(clickStep(c, ctx)); continue }
     const route = resolveRoute(c)
     if (route) { plan.steps.push({ kind: 'navigate', agent: '@Navigator', path: route.path, label: route.label, inertia: route.inertia }); continue }
     plan.unparsed.push(c)

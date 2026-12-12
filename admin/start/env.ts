@@ -76,4 +76,15 @@ export default await Env.create(new URL('../', import.meta.url), {
   */
   CREATOR_PACKS_APP_KEY: Env.schema.string.optional(),
   CREATOR_PACKS_WORKER_BASE: Env.schema.string.optional(),
+
+  /*
+  |----------------------------------------------------------
+  | Mirror operator auth + CORS
+  |----------------------------------------------------------
+  | FRAYMUS_MIRROR_OPERATOR_TOKEN gates POST /api/mirror/grant and
+  | /api/mirror/handoff (falls back to APP_KEY when unset). CORS_ORIGINS
+  | is a comma-separated allow-list; when unset, the origin of URL is used.
+  */
+  FRAYMUS_MIRROR_OPERATOR_TOKEN: Env.schema.string.optional(),
+  CORS_ORIGINS: Env.schema.string.optional(),
 })

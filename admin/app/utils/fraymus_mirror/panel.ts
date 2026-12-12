@@ -34,9 +34,12 @@ h3{margin:4px 0 8px;font-size:13px;color:var(--dim);text-transform:uppercase;let
 <h3 style="margin-top:12px">Receipts <span id="chain" class="pill"></span></h3><div id="feed" class="feed"></div></aside></main>
 <script>
 const byId=(i)=>document.getElementById(i);const state={grant:null,skills:[],activeModel:null};
+const OPERATOR_TOKEN=__FRAYMUS_OPERATOR_TOKEN__;
 const SCOPES=['read','write','network','exec','browser','gpu','remote'];
 byId('perms').innerHTML=SCOPES.map(s=>'<label><input type="checkbox" value="'+s+'" '+(s==='read'?'checked':'')+'> '+s+'</label>').join(' ')+' <span class="pill ok">sandbox: on</span>';
-const j=(u,o)=>fetch(u,o).then(r=>r.json());const post=(u,b)=>j(u,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(b)});
+const authHeaders=()=>({...(OPERATOR_TOKEN?{authorization:'Bearer '+OPERATOR_TOKEN}:{})});
+const j=(u,o)=>fetch(u,o).then(r=>r.json());
+const post=(u,b)=>j(u,{method:'POST',headers:{'content-type':'application/json',...authHeaders()},body:JSON.stringify(b)});
 const show=(x)=>byId('out').textContent=typeof x==='string'?x:JSON.stringify(x,null,2);
 function copy(t){navigator.clipboard&&navigator.clipboard.writeText(t)}
 async function refresh(){const s=await j('/api/mirror/status');state.activeModel=s.activeModel;byId('label').textContent=s.label;byId('base').textContent=s.endpoint.openaiBase;

@@ -4,8 +4,8 @@
  *   GET  /mirror                         the 3-surface panel (endpoint bar, command canvas, telemetry drawer)
  *   GET  /api/mirror/status              active model, backend CONNECTED / NOT CONNECTED, train queue, chain state
  *   GET  /api/mirror/skills              the 12 skill namespaces and their required scopes
- *   POST /api/mirror/grant               operator approval: a signed PermissionGrant for the chosen scopes
- *   POST /api/mirror/handoff             operator approval: a signed SVA handoff for one code run
+ *   POST /api/mirror/grant               operator approval: signed PermissionGrant (requires Bearer operator token)
+ *   POST /api/mirror/handoff             operator approval: signed SVA handoff (requires Bearer operator token)
  *   POST /api/mirror/skills/:ns/:name    invoke a skill through the ToolDispatcher ({ grant, input, correlationId })
  *   GET  /api/mirror/receipts            receipt feed + chain verification
  *   POST /api/mirror/mcp                 MCP Server Bridge (JSON-RPC 2.0; grant via _meta or x-fraymus-grant header)
@@ -13,9 +13,11 @@
  */
 import type { HttpContext } from '@adonisjs/core/http'
 import { Readable } from 'node:stream'
+import env from '#start/env'
 import { createMirror, realDeps, type Mirror } from '../utils/fraymus_mirror/index.js'
 import { MIRROR_PANEL_HTML } from '../utils/fraymus_mirror/panel.js'
 import { McpBridge, parseGrant } from '../utils/fraymus_mirror/mcp_bridge.js'
+import { resolveMirrorOperatorToken } from '../utils/fraymus_mirror/operator_auth.js'
 
 /** Adds the Autonomous UI Agent Squad drawer (its own Vite entry and scoped CSS) to the Mirror panel; the panel still serves if it fails. */
 async function withUiSquad(html: string): Promise<string> {
@@ -44,7 +46,10 @@ function mirror(): Promise<Mirror> {
 export default class FraymusMirrorController {
   async panel({ response }: HttpContext) {
     response.header('content-type', 'text/html; charset=utf-8')
-    return response.send(await withUiSquad(MIRROR_PANEL_HTML))
+    // Inject the operator token so the same-origin panel can mint grants/handoffs; raw POSTs without it are 401.
+    const token = resolveMirrorOperatorToken(env.get('FRAYMUS_MIRROR_OPERATOR_TOKEN'), env.get('APP_KEY'))
+    const html = MIRROR_PANEL_HTML.replaceAll('__FRAYMUS_OPERATOR_TOKEN__', JSON.stringify(token))
+    return response.send(await withUiSquad(html))
   }
 
   async status() {

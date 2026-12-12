@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import '../../css/ui_agent_squad.css'
 import {
+  DEFAULT_AUTO_CLICK,
   FillUndoStack,
   PLANNER_VERSION,
   SQUAD_GREETING,
@@ -48,7 +49,7 @@ const undoStack = FillUndoStack.from(load(K_UNDO, []))
 
 export default function UiAgentSquad({ navigate = fullReloadNavigate }: { navigate?: SquadNavigate }) {
   const [open, setOpen] = useState<boolean>(() => load(K_OPEN, false))
-  const [autoClick, setAutoClick] = useState<boolean>(() => load(K_AUTO, true, localStorage))
+  const [autoClick, setAutoClick] = useState<boolean>(() => load(K_AUTO, DEFAULT_AUTO_CLICK, localStorage))
   const [msgs, setMsgs] = useState<Msg[]>(() => load(K_MSGS, [] as Msg[]))
   const [input, setInput] = useState('')
   const [busy, setBusy] = useState(false)

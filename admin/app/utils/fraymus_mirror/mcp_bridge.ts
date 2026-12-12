@@ -103,7 +103,7 @@ export class McpBridge {
           capabilities: { tools: { listChanged: false } },
           serverInfo: { name: MCP_SERVER_NAME, version: this.opts.version ?? '1.0.0' },
           instructions:
-            'FRAYMUS Mirror skills. Every tools/call needs a signed PermissionGrant issued by the operator (POST /api/mirror/grant); ' +
+            'FRAYMUS Mirror skills. Every tools/call needs a signed PermissionGrant issued by the operator (POST /api/mirror/grant with Authorization: Bearer <FRAYMUS_MIRROR_OPERATOR_TOKEN or APP_KEY>); ' +
             'pass it as params._meta["fraymus/grant"], the x-fraymus-grant header, or FRAYMUS_MCP_GRANT_FILE for the stdio CLI. ' +
             'Calls without a valid grant are BLOCKED and receipted.',
         })

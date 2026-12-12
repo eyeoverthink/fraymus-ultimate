@@ -5,6 +5,7 @@ import * as assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { test } from 'node:test'
 import {
+  DEFAULT_AUTO_CLICK,
   FillUndoStack,
   HUMAN_GATE_KEYWORDS,
   PLANNER_VERSION,
@@ -12,6 +13,7 @@ import {
   UiHumanGate,
   auditSnapshot,
   classifyClick,
+  isSafeAutoClickLabel,
   matchField,
   planUiCommand,
   resolveRoute,
@@ -116,6 +118,12 @@ const clickables = [
   { ref: 'b7', tag: 'button', text: 'Models', role: 'tab' },
 ]
 
+test('auto-click defaults to OFF', () => {
+  assert.equal(DEFAULT_AUTO_CLICK, false)
+  const off = planUiCommand('click Save', { path: '/home', autoClick: DEFAULT_AUTO_CLICK, clickables }).steps[0] as ClickStep
+  assert.deepEqual([off.requiresHumanGate, off.autoExecute], [false, false])
+})
+
 test('@ClickOps auto-clicks safe buttons and tabs only when Auto-Click is ON', () => {
   const on = planUiCommand('click Save', ctx({ clickables })).steps[0] as ClickStep
   assert.deepEqual([on.elementRef, on.requiresHumanGate, on.autoExecute], ['b1', false, true])
@@ -125,19 +133,40 @@ test('@ClickOps auto-clicks safe buttons and tabs only when Auto-Click is ON', (
   assert.equal(tab.elementRef, 'b7')
 })
 
-test('irreversible clicks ALWAYS pause for a human even with autoClick: true', () => {
+test('irreversible and non-allowlisted clicks ALWAYS pause for a human even with autoClick: true', () => {
   const cmds = ['Promote', 'click Promote', 'Open GitHub PR', 'click Open GitHub PR', 'Clear History', 'press clear history',
     'Delete this chat', 'click delete', 'Reset settings', 'remove the model', 'wipe the bank', 'destroy container',
-    'force push', 'publish release', 'deploy now', 'uninstall ollama', 'purge cache', 'click Apply']
+    'force push', 'publish release', 'deploy now', 'uninstall ollama', 'purge cache', 'click Apply',
+    'Apply update', 'click Apply update', 'Stop service', 'click Stop service', 'Restart', 'click Restart',
+    'Kill', 'click Kill', 'Trash', 'click Trash']
   for (const c of cmds) {
-    const p = planUiCommand(c, ctx({ clickables, autoClick: true }))
+    const p = planUiCommand(c, ctx({
+      clickables: [
+        ...clickables,
+        { ref: 'd1', tag: 'button', text: 'Apply update' },
+        { ref: 'd2', tag: 'button', text: 'Stop service' },
+        { ref: 'd3', tag: 'button', text: 'Restart' },
+        { ref: 'd4', tag: 'button', text: 'Kill' },
+        { ref: 'd5', tag: 'button', text: 'Trash' },
+      ],
+      autoClick: true,
+    }))
     const s = p.steps[0] as ClickStep
     assert.equal(s.kind, 'click', c)
     assert.equal(s.requiresHumanGate, true, c)
     assert.equal(s.autoExecute, false, c)
   }
   for (const k of HUMAN_GATE_KEYWORDS) assert.equal(classifyClick(k).requiresHumanGate, true, k)
-  for (const k of ['Save', 'Next', 'Models', 'Run pre-flight', 'Refresh', 'Copy']) assert.equal(classifyClick(k).requiresHumanGate, false, k)
+  for (const k of ['Apply update', 'Stop service', 'Restart', 'Kill', 'Trash']) {
+    assert.equal(classifyClick(k).requiresHumanGate, true, k)
+    assert.equal(isSafeAutoClickLabel(k), false, k)
+  }
+  for (const k of ['Save', 'Next', 'Models', 'Run pre-flight', 'Refresh', 'Copy']) {
+    assert.equal(classifyClick(k).requiresHumanGate, false, k)
+    assert.equal(isSafeAutoClickLabel(k), true, k)
+  }
+  // Unknown / non-allowlisted labels are gated as state-changing (allowlist, not denylist)
+  assert.deepEqual(classifyClick('Enable experimental sync'), { requiresHumanGate: true, reason: 'state-changing' })
   // a safe-sounding command that resolves to a destructive element is still gated by the element's own label
   const s = planUiCommand('click history', ctx({ clickables: [{ ref: 'z', tag: 'button', text: 'Clear History' }] })).steps[0] as ClickStep
   assert.deepEqual([s.elementRef, s.requiresHumanGate], ['z', true])
