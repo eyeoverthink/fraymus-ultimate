@@ -28,6 +28,9 @@ made, endorsed or supported by Crosstalk Solutions.
 
 Every change is listed file by file in [CHANGES-OUTPOST.md](CHANGES-OUTPOST.md), and marked in the source.
 
+For Duet profiles, per-job permissions, the 28 workspace skills, optional model gateway and local MP4
+creation, see [Agent Studio: setup and competitive roadmap](AGENT-STUDIO.md).
+
 ## Install
 
 > The install script and images below go live with the first Fraymus Ultimate release.

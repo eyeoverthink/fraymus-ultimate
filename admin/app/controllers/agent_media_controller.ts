@@ -10,24 +10,40 @@ import type { HttpContext } from '@adonisjs/core/http'
 import { createReadStream } from 'node:fs'
 import { readFile, rm, stat } from 'node:fs/promises'
 import path from 'node:path'
-import { MEDIA_NAME_RE, MEDIA_TYPES, mediaDir, type MediaExt } from '../utils/agent_media.js'
+import {
+  MEDIA_NAME_RE,
+  MEDIA_TYPES,
+  mediaDir,
+  mediaRange,
+  type MediaExt,
+} from '../utils/agent_media.js'
 import { synthesizeSpeech, transcribeAudio } from '../utils/agent_tools/voice.js'
 
 const AUDIO_EXTS = ['wav', 'webm', 'ogg', 'oga', 'mp3', 'm4a', 'mp4', 'flac', 'aac', 'weba']
 
 export default class AgentMediaController {
-  async show({ params, response }: HttpContext) {
+  async show({ params, request, response }: HttpContext) {
     const name = String(params.name ?? '')
     if (!MEDIA_NAME_RE.test(name)) return response.status(404).send({ message: 'not found' })
     const file = path.join(mediaDir(), name)
     try {
       const info = await stat(file)
       const ext = name.split('.').pop() as MediaExt
+      const range = mediaRange(request.header('range'), info.size)
+      response.header('Accept-Ranges', 'bytes')
+      if (range === null) {
+        response.header('Content-Range', `bytes */${info.size}`)
+        return response.status(416).send('')
+      }
+      if (range) {
+        response.status(206)
+        response.header('Content-Range', `bytes ${range.start}-${range.end}/${info.size}`)
+      }
       response.header('Content-Type', MEDIA_TYPES[ext])
-      response.header('Content-Length', String(info.size))
+      response.header('Content-Length', String(range ? range.end - range.start + 1 : info.size))
       response.header('Cache-Control', 'private, max-age=31536000, immutable')
       response.header('X-Content-Type-Options', 'nosniff')
-      return response.stream(createReadStream(file))
+      return response.stream(createReadStream(file, range))
     } catch {
       return response.status(404).send({ message: 'not found' })
     }

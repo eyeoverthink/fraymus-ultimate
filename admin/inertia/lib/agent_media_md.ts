@@ -5,7 +5,7 @@
  * the last one (the server's), and drop pasted copies.
  */
 const MEDIA_MD =
-  /(!?)\[([^\]]*)\]\(\s*((?:https?:\/\/[^\s)/]+)?\/api\/agent-media\/([\w-]+\.(?:png|jpg|webp|wav)))\s*\)/g
+  /(!?)\[([^\]]*)\]\(\s*((?:https?:\/\/[^\s)/]+)?\/api\/agent-media\/([\w-]+\.(?:png|jpg|webp|wav|mp4)))\s*\)/g
 
 export function dedupeAgentMedia(markdown: string): string {
   const matches = [...markdown.matchAll(MEDIA_MD)]

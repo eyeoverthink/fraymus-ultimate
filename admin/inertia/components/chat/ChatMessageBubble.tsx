@@ -112,7 +112,17 @@ export default function ChatMessageBubble({ message, onContinue }: ChatMessageBu
                 </a>
               ),
               a: ({ children, href }) =>
-                href && /^\/api\/agent-media\/[\w-]+\.wav$/.test(href) ? (
+                href && /^\/api\/agent-media\/\d{8}-[a-f0-9]{16}\.mp4$/.test(href) ? (
+                  <video
+                    controls
+                    playsInline
+                    src={href}
+                    className="my-2 max-h-96 max-w-full rounded"
+                    preload="metadata"
+                  >
+                    {children}
+                  </video>
+                ) : href && /^\/api\/agent-media\/[\w-]+\.wav$/.test(href) ? (
                   <audio controls src={href} className="my-2 w-full max-w-md" preload="none">
                     {children}
                   </audio>

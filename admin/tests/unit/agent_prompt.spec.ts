@@ -18,7 +18,10 @@ test('schemas, handlers and names agree; media tools are added only when their s
     [...AGENT_TOOL_NAMES],
     ['web_search', 'browse_url', 'query_knowledge_base', 'execute_python']
   )
-  assert.deepEqual([...MEDIA_TOOL_NAMES], ['generate_image', 'synthesize_audio', 'analyze_image'])
+  assert.deepEqual(
+    [...MEDIA_TOOL_NAMES],
+    ['generate_image', 'synthesize_audio', 'analyze_image', 'render_video', 'generate_video']
+  )
   assert.deepEqual(
     AGENT_TOOL_SCHEMAS.map((s) => s.function.name),
     [...AGENT_TOOL_NAMES, ...MEDIA_TOOL_NAMES, 'run_shell', 'hardware_bridge']
@@ -30,6 +33,8 @@ test('schemas, handlers and names agree; media tools are added only when their s
     image: { save: async () => ({ url: 'x' }) },
     speech: { save: async () => ({ url: 'x' }) },
     vision: { visionModel: 'qwen3-vl:8b', uploads: [], ask: async () => '' },
+    video: true,
+    motion: { baseUrl: 'http://comfy', workflowFile: 'graph.json' },
   } as any
   assert.deepEqual(availableToolNames(all), [...AGENT_TOOL_NAMES, ...MEDIA_TOOL_NAMES])
   assert.deepEqual(
@@ -61,6 +66,8 @@ test('without media services the prompt offers the four tools and lists images, 
     'hardware_bridge',
     'synthesize_audio',
     'analyze_image',
+    'render_video',
+    'generate_video',
   ]) {
     assert.doesNotMatch(p, new RegExp(notOffered), `${notOffered} must not be offered`)
   }
@@ -83,7 +90,13 @@ test('with media services the prompt offers exactly those tools', () => {
     uploads: 2,
   })
   const [have, rest] = p.split('## NOT AVAILABLE')
-  for (const t of ['generate_image(', 'synthesize_audio(text)', 'analyze_image(image'])
+  for (const t of [
+    'generate_image(',
+    'synthesize_audio(text)',
+    'analyze_image(image',
+    'render_video(',
+    'generate_video(',
+  ])
     assert.ok(have.includes(t), t)
   assert.match(have, /qwen3-vl:8b/)
   assert.match(have, /upload:1 to upload:2/)

@@ -2,6 +2,9 @@ import type { HttpContext } from '@adonisjs/core/http'
 import KVStore from '#models/kv_store'
 import { duetService } from '#services/duet_service'
 import { decideApproval } from '../utils/duet/approvals.js'
+import { parsePolicy, profiles, type Profile } from '../utils/duet/profiles.js'
+import { gatewayModel } from '../utils/duet/gateway.js'
+import { listSkills, parseFrontmatter } from '../utils/agent_tools/maestro_skills.js'
 import { WATCHER_LABELS, WATCHER_NAMES, type WatcherName } from '../utils/duet/watchers.js'
 
 /** Fraymus Ultimate (stage 5): the Duet thread, jobs, approvals and watchers. */
@@ -10,7 +13,7 @@ export default class DuetController {
     const d = await duetService()
     const [unread, approvals] = await Promise.all([d.store.unread(), d.store.approvals()])
     const pending = Object.values(approvals).filter((a) => a.status === 'pending').length
-    const last = (await d.store.messages(1))[0]
+    const [last] = await d.store.messages(1)
     return {
       enabled: (await KVStore.getValue('duet.enabled')) === true,
       unread,
@@ -53,21 +56,59 @@ export default class DuetController {
         steps: j.roundsDone ?? 0,
         hasCheckpoint: !!checkpoint,
       }))
-    return { messages, approvals: cards, jobs: jobList }
+    const agents = (Object.keys(profiles) as Profile[]).map((id) => ({
+      id,
+      label: profiles[id].label,
+      scope: profiles[id].scope,
+      gatewayModel: gatewayModel(id),
+    }))
+    return { messages, approvals: cards, jobs: jobList, agents }
+  }
+
+  async capabilities({ request, response }: HttpContext) {
+    const policy = parsePolicy(request.input('profile'), request.input('mode'))
+    if (!policy) return response.badRequest({ message: 'Unknown agent or permission mode' })
+    if (request.input('gateway') === '1') {
+      policy.gatewayModel = gatewayModel(policy.profile)
+      if (!policy.gatewayModel) return response.badRequest({ message: 'Gateway unavailable' })
+    }
+    const d = await duetService()
+    const model = policy.gatewayModel ?? (await d.engine.model())
+    const kit = await d.toolkit(policy, model, '')
+    const catalog = kit.tools.read_skill ? await listSkills() : []
+    const skills = catalog
+      .filter((s) => parseFrontmatter(s.text)['user-invocable'] !== 'false')
+      .map(({ name, description }) => ({ name, description }))
+    return { model, tools: Object.keys(kit.tools), skills }
   }
 
   async post({ request, response }: HttpContext) {
     const text = String(request.input('text') ?? '').trim()
     if (!text) return response.badRequest({ message: 'text is required' })
+    const policy = parsePolicy(
+      request.input('profile', 'duet'),
+      request.input('mode', 'supervised')
+    )
+    if (!policy) return response.badRequest({ message: 'Unknown agent or permission mode' })
+    const requested = request.input('gatewayModel')
+    if (requested !== undefined) {
+      if (!requested || requested !== gatewayModel(policy.profile))
+        return response.badRequest({ message: 'Gateway model not configured for this profile' })
+      policy.gatewayModel = requested
+    }
     const d = await duetService()
-    const job = await d.engine.userMessage(text, request.input('task') === true)
+    if (!(await d.engine.enabled()))
+      return response.status(409).send({ message: 'Turn Duet on in Settings before sending.' })
+    const job = await d.engine.userMessage(text, request.input('task') === true, policy)
     void d.engine.drain()
     return { job: { id: job.id, kind: job.kind, status: job.status } }
   }
 
   async read({ request }: HttpContext) {
     const d = await duetService()
-    const id = String(request.input('id') ?? '') || (await d.store.messages(1))[0]?.id
+    const provided = String(request.input('id') ?? '')
+    const [last] = provided ? [] : await d.store.messages(1)
+    const id = provided || last?.id
     if (id) await d.store.markRead(id)
     return { ok: true }
   }

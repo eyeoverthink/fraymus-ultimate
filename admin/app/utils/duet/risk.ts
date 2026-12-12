@@ -6,6 +6,8 @@
  * name says it deletes, removes, writes, sends, posts, uploads, emails or messages; anything that would send data off
  * this machine other than the read-only web tools (and those are only offered when Duet's web setting is on).
  */
+import { sandboxLimits, workspaceActive } from '../agent_tools/sandbox_env.js'
+
 export type Risk = { level: 'low' | 'high'; reason: string }
 
 const WRITE_WORDS =
@@ -17,6 +19,13 @@ export function classifyToolCall(
   opts: { mcpReadOnly?: Record<string, string[]> } = {}
 ): Risk {
   if (name === 'run_shell') return { level: 'high', reason: 'runs a shell command' }
+  if (name === 'generate_video')
+    return {
+      level: 'high',
+      reason: 'queues a GPU video workflow, which can continue after cancellation',
+    }
+  if (name === 'execute_python' && (workspaceActive() || sandboxLimits().network !== 'none'))
+    return { level: 'high', reason: 'runs Python with workspace or network access' }
   if (name === 'hardware_bridge') {
     const action = String(args.action ?? 'detect')
     if (action === 'mqtt_publish')
@@ -34,13 +43,14 @@ export function classifyToolCall(
       'web_search',
       'browse_url',
       'query_knowledge_base',
+      'read_skill',
       'execute_python',
       'analyze_image',
     ].includes(name)
   ) {
     return { level: 'low', reason: 'reads or computes in a sandbox' }
   }
-  if (['generate_image', 'synthesize_audio'].includes(name)) {
+  if (['generate_image', 'synthesize_audio', 'render_video'].includes(name)) {
     return { level: 'low', reason: 'makes a local file' }
   }
   if (WRITE_WORDS.test(name))
