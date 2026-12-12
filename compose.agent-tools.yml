@@ -60,6 +60,11 @@ services:
       - AGENT_SANDBOX_FSIZE_MB=${AGENT_SANDBOX_FSIZE_MB:-32}
       - AGENT_PYTHON_TIMEOUT_MS=${AGENT_PYTHON_TIMEOUT_MS:-20000}
       - AGENT_SHELL_TIMEOUT_MS=${AGENT_SHELL_TIMEOUT_MS:-30000}
+      # Mirror operator token (16+ chars). Grant and handoff stay switched off (503) while it is empty. Put the value in
+      # /opt/project-nomad/.env (FRAYMUS_MIRROR_ADMIN_TOKEN=...); compose reads it from there. CORS_ALLOWED_ORIGINS is a
+      # comma list of extra browser origins; empty = same-origin only.
+      - FRAYMUS_MIRROR_ADMIN_TOKEN=${FRAYMUS_MIRROR_ADMIN_TOKEN:-}
+      - CORS_ALLOWED_ORIGINS=${CORS_ALLOWED_ORIGINS:-}
     volumes:
       # stage 3: NOMAD now TAKES the shared GPU lock (fraymus-video-studio's protocol), so this folder is writable;
       # NOMAD only ever creates and removes its own gpu.lock there
