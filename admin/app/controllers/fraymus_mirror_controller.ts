@@ -17,6 +17,17 @@ import { createMirror, realDeps, type Mirror } from '../utils/fraymus_mirror/ind
 import { MIRROR_PANEL_HTML } from '../utils/fraymus_mirror/panel.js'
 import { McpBridge, parseGrant } from '../utils/fraymus_mirror/mcp_bridge.js'
 
+/** Adds the Autonomous UI Agent Squad drawer (its own Vite entry and scoped CSS) to the Mirror panel; the panel still serves if it fails. */
+async function withUiSquad(html: string): Promise<string> {
+  try {
+    const { default: vite } = await import('@adonisjs/vite/services/main')
+    const tags = await vite.generateEntryPointsTags(['inertia/app/ui_squad_mount.tsx'])
+    return html.replace('</body>', tags.map((t) => t.toString()).join('\n') + '</body>')
+  } catch {
+    return html
+  }
+}
+
 let mirrorPromise: Promise<Mirror> | null = null
 function mirror(): Promise<Mirror> {
   if (!mirrorPromise) {
@@ -33,7 +44,7 @@ function mirror(): Promise<Mirror> {
 export default class FraymusMirrorController {
   async panel({ response }: HttpContext) {
     response.header('content-type', 'text/html; charset=utf-8')
-    return response.send(MIRROR_PANEL_HTML)
+    return response.send(await withUiSquad(MIRROR_PANEL_HTML))
   }
 
   async status() {

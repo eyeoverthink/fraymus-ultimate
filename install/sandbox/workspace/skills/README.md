@@ -32,6 +32,7 @@ loads one on demand; in a shell, `python3 /work/tools/skill.py load <name>`. Hou
 | [tool-outcomes](tool-outcomes/SKILL.md) | Compact status=done\|unverified\|failed outcome lines (outcome.py) plus RFC 8785 JCS Evidence bundles with explicit unknowns (evidence.py) |
 | [durable-tasks](durable-tasks/SKILL.md) | Checkpoint long multi-round work in /work/tasks with atomic writes, hard round/time/restart budgets and waiting_quota (task_engine.py) |
 | [static-artifact-inspection](static-artifact-inspection/SKILL.md) | Read-only inspection of archives, manifests, licenses, source and SQLite schemas with stdlib Python/Node; evidence bundles; never runs the target |
+| [ui-audit](ui-audit/SKILL.md) | Headless Chromium/Playwright UX/UI audits with the UI Agent Squad rules: navigate, fill, safe clicks only (irreversible actions never), a11y/overflow/broken-asset checks, shot.py, outcome.py + evidence.py |
 
 ## Built-in tools (/work/tools)
 - `python3 /work/tools/skill.py list | check | load NAME | run NAME | new NAME --description "..."` — skills use the Scott-Studio SKILL.md format (kebab-case folder, YAML frontmatter `name` + `description`); every load/run is receipted with the SKILL.md SHA-256.

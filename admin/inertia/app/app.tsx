@@ -13,9 +13,17 @@ import { ReactQueryDevtools } from '@tanstack/react-query-devtools'
 import NotificationsProvider from '~/providers/NotificationProvider'
 import { ThemeProvider } from '~/providers/ThemeProvider'
 import { UsePageProps } from '../../types/system'
+import { router } from '@inertiajs/react'
+import UiAgentSquad, { type SquadNavigate } from '~/components/ui_squad/UiAgentSquad'
 
 const appName = import.meta.env.VITE_APP_NAME || 'Fraymus Ultimate'
 const queryClient = new QueryClient()
+
+// Fraymus Ultimate: the UI Agent Squad drawer sits beside every Inertia page; Inertia pages swap in place, other pages (/mirror) load fully.
+const squadNavigate: SquadNavigate = (path, inertia) =>
+  inertia
+    ? new Promise((resolve) => router.visit(path, { onFinish: () => resolve('same-page') }))
+    : (window.location.assign(path), Promise.resolve('reloading'))
 
 // Patch the global crypto object for non-HTTPS/localhost contexts
 if (!window.crypto?.randomUUID) {
@@ -44,6 +52,7 @@ createInertiaApp({
             <NotificationsProvider>
               <ModalsProvider>
                 <App {...props} />
+                <UiAgentSquad navigate={squadNavigate} />
                 {showDevtools && <ReactQueryDevtools initialIsOpen={false} buttonPosition='bottom-left' />}
               </ModalsProvider>
             </NotificationsProvider>

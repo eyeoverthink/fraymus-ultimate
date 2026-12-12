@@ -39,13 +39,13 @@ socket, and every Supply, Spine (incl. fraymus-memory), Media and Train service,
 refused: that is the security design, not an outage. Use the admin tools instead (web_search, browse_url,
 generate_image, synthesize_audio, mcp__hindsight__*, read_skill), or ask Vaughn to run the host-side step.
 
-## Workspace skills (26)
+## Workspace skills (27)
 Platform and media: skill-creator, skill-authoring, self-install, video-creation, web-builder, github-ops, fraymus-suite,
 hindsight-memory, creative-media, deep-research-crawl4ai, training-unsloth, de-fraymed-protocol.
 Offline engineering pack (work with the network unplugged): plan-and-spike, systematic-debugging, tdd-and-verification,
 code-review-and-patches, codebase-inspection, local-documents, canvas-dashboards, routines-and-watchers,
 offline-unblock, security-hygiene, local-wiki.
-Trust and durability (clean-room): tool-outcomes, durable-tasks, static-artifact-inspection. Index: /work/skills/README.md.
+Trust and durability (clean-room): tool-outcomes, durable-tasks, static-artifact-inspection. UI: ui-audit. Index: /work/skills/README.md.
 - Plan non-trivial work first (@plan-and-spike); debug root cause first (@systematic-debugging); never claim done
   without fresh evidence (@tdd-and-verification); when blocked, walk @offline-unblock before giving up.
 - Layer 5 model tiers (Reflex/Deliberate), RFC 8785 receipts, OutcomeVector gate, Persona Forge Modelfiles and the Discovery Copilot SOW: @de-fraymed-protocol (host-side model steps go to Vaughn; never curl Ollama or LiteLLM).
@@ -54,3 +54,6 @@ Trust and durability (clean-room): tool-outcomes, durable-tasks, static-artifact
   (`tools/evidence.py`): @tool-outcomes. Long multi-round work checkpoints in /work/tasks with hard round/time/restart
   budgets and `waiting_quota` (`tools/task_engine.py`): @durable-tasks. Inspect archives/repos/databases read-only, never
   run the target: @static-artifact-inspection. Deterministic schedule math with missed-run detection: `tools/schedule_rules.py`.
+- Headless UX/UI audits (navigate, fill, safe clicks only, irreversible clicks never; labels/alt/broken assets/24px
+  targets/overflow/headings; shot.py + outcome.py + evidence.py): @ui-audit. The admin's own screens are fenced off;
+  Vaughn runs the in-app Autonomous UI Agent Squad drawer for those.
