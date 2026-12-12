@@ -587,6 +587,40 @@ export default class ServiceSeeder extends BaseSeeder {
       // are about 45-140 MB per language on disk.
       metadata: JSON.stringify({ minMemoryMB: 1536, minDiskMB: 1024 }),
     },
+    {
+      service_name: SERVICE_NAMES.AGENT_FACTORY,
+      friendly_name: 'Agent Factory',
+      powered_by: null,
+      display_order: 29,
+      description:
+        'Wizard that builds a ready-to-run agent workspace and downloads it as a zip',
+      icon: 'IconRobot',
+      container_image: 'ghcr.io/eyeoverthink/agent-factory:0.1.0',
+      source_repo: 'https://github.com/eyeoverthink/agent-factory',
+      container_command: null,
+      container_config: JSON.stringify({
+        HostConfig: {
+          RestartPolicy: { Name: 'unless-stopped' },
+          // The app listens on 8080 inside the container, the same port the admin
+          // uses on the host, so it is published on 8510 instead.
+          PortBindings: { '8080/tcp': [{ HostPort: '8510' }] },
+          Binds: [`${ServiceSeeder.NOMAD_STORAGE_ABS_PATH}/agent-factory:/data`],
+        },
+        ExposedPorts: { '8080/tcp': {} },
+        // No settings needed: with no LLM_BASE_URL / LLM_API_KEY / LLM_MODEL it
+        // proposes agents from its built-in template. Add those via Manage > Edit
+        // to use a model.
+      }),
+      ui_location: '8510',
+      installed: false,
+      installation_status: 'idle',
+      is_dependency_service: false,
+      is_custom: false,
+      category: 'ai',
+      depends_on: null,
+      // Measured about 26 MB RSS idle; the image is about 244 MB unpacked.
+      metadata: JSON.stringify({ minMemoryMB: 256, minDiskMB: 512 }),
+    },
   ]
 
   async run() {
