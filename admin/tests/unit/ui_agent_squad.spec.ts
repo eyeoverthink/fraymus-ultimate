@@ -114,12 +114,13 @@ const clickables = [
   { ref: 'b5', tag: 'button', text: 'Run pre-flight' },
   { ref: 'b6', tag: 'button', text: 'Apply', gate: 'human' },
   { ref: 'b7', tag: 'button', text: 'Models', role: 'tab' },
+  { ref: 'b8', tag: 'button', text: 'Refresh' },
 ]
 
 test('@ClickOps auto-clicks safe buttons and tabs only when Auto-Click is ON', () => {
-  const on = planUiCommand('click Save', ctx({ clickables })).steps[0] as ClickStep
-  assert.deepEqual([on.elementRef, on.requiresHumanGate, on.autoExecute], ['b1', false, true])
-  const off = planUiCommand('click Save', ctx({ clickables, autoClick: false })).steps[0] as ClickStep
+  const on = planUiCommand('click Refresh', ctx({ clickables })).steps[0] as ClickStep
+  assert.deepEqual([on.elementRef, on.requiresHumanGate, on.autoExecute], ['b8', false, true])
+  const off = planUiCommand('click Refresh', ctx({ clickables, autoClick: false })).steps[0] as ClickStep
   assert.deepEqual([off.requiresHumanGate, off.autoExecute], [false, false])
   const tab = planUiCommand('press the Models tab', ctx({ clickables })).steps[0] as ClickStep
   assert.equal(tab.elementRef, 'b7')
@@ -137,7 +138,7 @@ test('irreversible clicks ALWAYS pause for a human even with autoClick: true', (
     assert.equal(s.autoExecute, false, c)
   }
   for (const k of HUMAN_GATE_KEYWORDS) assert.equal(classifyClick(k).requiresHumanGate, true, k)
-  for (const k of ['Save', 'Next', 'Models', 'Run pre-flight', 'Refresh', 'Copy']) assert.equal(classifyClick(k).requiresHumanGate, false, k)
+  for (const k of ['Next', 'Models', 'Run pre-flight', 'Refresh', 'Copy']) assert.equal(classifyClick(k).requiresHumanGate, false, k)
   // a safe-sounding command that resolves to a destructive element is still gated by the element's own label
   const s = planUiCommand('click history', ctx({ clickables: [{ ref: 'z', tag: 'button', text: 'Clear History' }] })).steps[0] as ClickStep
   assert.deepEqual([s.elementRef, s.requiresHumanGate], ['z', true])

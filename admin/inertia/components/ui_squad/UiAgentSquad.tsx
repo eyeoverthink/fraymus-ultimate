@@ -2,11 +2,13 @@
  * Fraymus Ultimate: Autonomous UI Agent Squad drawer (@Navigator · @FormPilot · @ClickOps · @UXAuditor).
  * Offline: plans with offline-deterministic-planner-v1 (app/utils/agent_tools/ui_agent_squad.ts), no LLM, no network.
  * Human-gated clicks (Promote, Open GitHub PR, Clear History, Delete, Reset, ...) pause on a card that only a real
- * (isTrusted) click on Confirm can release, even with Auto-Click ON.
+ * (isTrusted) click on Confirm can release, even with Auto-Click ON. Only allowlisted safe clicks can ever auto-run,
+ * and Auto-Click itself starts OFF (AUTO_CLICK_DEFAULT).
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
 import '../../css/ui_agent_squad.css'
 import {
+  AUTO_CLICK_DEFAULT,
   FillUndoStack,
   PLANNER_VERSION,
   SQUAD_GREETING,
@@ -28,7 +30,8 @@ type Msg = { id: string; role: 'user' | 'squad'; text: string; at: string; agent
 const K_MSGS = 'uas:messages'
 const K_PENDING = 'uas:pending'
 const K_OPEN = 'uas:open'
-const K_AUTO = 'uas:autoClick'
+// v2: the default flipped to OFF; a new key so an old stored "true" from the ON-by-default build is not carried over.
+const K_AUTO = 'uas:autoClick:v2'
 const K_UNDO = 'uas:undo'
 
 const nowIso = () => new Date().toISOString()
@@ -48,7 +51,7 @@ const undoStack = FillUndoStack.from(load(K_UNDO, []))
 
 export default function UiAgentSquad({ navigate = fullReloadNavigate }: { navigate?: SquadNavigate }) {
   const [open, setOpen] = useState<boolean>(() => load(K_OPEN, false))
-  const [autoClick, setAutoClick] = useState<boolean>(() => load(K_AUTO, true, localStorage))
+  const [autoClick, setAutoClick] = useState<boolean>(() => load(K_AUTO, AUTO_CLICK_DEFAULT, localStorage) === true)
   const [msgs, setMsgs] = useState<Msg[]>(() => load(K_MSGS, [] as Msg[]))
   const [input, setInput] = useState('')
   const [busy, setBusy] = useState(false)
@@ -115,7 +118,7 @@ export default function UiAgentSquad({ navigate = fullReloadNavigate }: { naviga
         if (el) flash(el)
         push({
           role: 'squad', agent: '@ClickOps',
-          text: v.requiresHumanGate ? 'Paused: "' + (hit.item.text || target) + '" is irreversible (' + v.reason + '). It only runs if you click Confirm.' : 'Auto-Click is OFF: confirm before I click "' + (hit.item.text || target) + '".',
+          text: v.requiresHumanGate ? 'Paused: "' + (hit.item.text || target) + '" needs your OK (' + v.reason + '). It only runs if you click Confirm.' : 'Auto-Click is OFF: confirm before I click "' + (hit.item.text || target) + '".',
           gate: { id: g.id, target: hit.item.text || target, reason: v.reason, ref: hit.item.ref, human: v.requiresHumanGate, state: 'pending', rest },
         })
         return // the remaining steps continue only after the human decides
@@ -197,7 +200,7 @@ export default function UiAgentSquad({ navigate = fullReloadNavigate }: { naviga
               <h2 className="uas-title">Autonomous UI Agent Squad</h2>
               <p className="uas-sub">@Navigator · @FormPilot · @ClickOps · @UXAuditor</p>
             </div>
-            <button type="button" className={'uas-pill' + (autoClick ? ' uas-pill--on' : '')} aria-pressed={autoClick} onClick={() => setAutoClick((v) => !v)} title="Auto-Click safe buttons (irreversible actions always pause)">
+            <button type="button" className={'uas-pill' + (autoClick ? ' uas-pill--on' : '')} aria-pressed={autoClick} onClick={() => setAutoClick((v) => !v)} title="Auto-Click allowlisted safe buttons only (state-changing and irreversible actions always pause)">
               Auto-Click {autoClick ? 'ON' : 'OFF'}
             </button>
             <button type="button" className="uas-icon" aria-label="Close UI Agent Squad" onClick={() => setOpen(false)}>×</button>

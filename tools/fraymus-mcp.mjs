@@ -7,7 +7,9 @@
 //   Claude Code:  claude mcp add fraymus -e FRAYMUS_MCP_GRANT_FILE=$HOME/.fraymus/grant.json -- node tools/fraymus-mcp.mjs
 //   Codex:        [mcp_servers.fraymus] command = "node", args = ["tools/fraymus-mcp.mjs"]
 //   Hermes/OpenClaw: any stdio MCP client config with the same command.
-//   Get a grant:  curl -s -X POST http://localhost:8085/api/mirror/grant -H 'content-type: application/json' \
+//   Get a grant (operator only; needs the server's FRAYMUS_MIRROR_ADMIN_TOKEN):
+//                 curl -s -X POST http://localhost:8085/api/mirror/grant -H 'content-type: application/json' \
+//                   -H "Authorization: Bearer $FRAYMUS_MIRROR_ADMIN_TOKEN" \
 //                   -d '{"scopes":["read"]}' > ~/.fraymus/grant.json && chmod 600 ~/.fraymus/grant.json
 import { readFileSync } from 'node:fs'
 import { createInterface } from 'node:readline'

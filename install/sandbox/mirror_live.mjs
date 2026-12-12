@@ -3,7 +3,9 @@ const B = process.env.MIRROR_BASE || 'http://127.0.0.1:8080'
 let pass = 0, fail = 0
 const check = (name, ok, info = '') => { ok ? pass++ : fail++; console.log(`${ok ? 'PASS' : 'FAIL'} ${name}${info ? ' — ' + info : ''}`) }
 const get = async (p) => { const r = await fetch(B + p); return { status: r.status, body: await r.json().catch(() => null) } }
-const post = async (p, b) => { const r = await fetch(B + p, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) }); return { status: r.status, headers: r.headers, body: await r.json().catch(() => null) } }
+// grant/handoff need the operator token (FRAYMUS_MIRROR_ADMIN_TOKEN, already in nomad_admin's env); harmless on other routes.
+const OP = process.env.FRAYMUS_MIRROR_ADMIN_TOKEN || ''
+const post = async (p, b) => { const r = await fetch(B + p, { method: 'POST', headers: { 'content-type': 'application/json', ...(OP ? { 'x-fraymus-admin-token': OP } : {}) }, body: JSON.stringify(b) }); return { status: r.status, headers: r.headers, body: await r.json().catch(() => null) } }
 const skill = async (id, grant, input) => { const r = await post('/api/mirror/skills/' + id.replace('.', '/'), { grant, input }); if (r.body) r.body.ok = ['OK', 'HEALED'].includes(r.body.status); return r }
 const short = (x) => JSON.stringify(x).slice(0, 220)
 
