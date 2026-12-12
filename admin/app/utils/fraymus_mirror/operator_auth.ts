@@ -1,47 +1,80 @@
 /**
- * FRAYMUS Mirror: operator auth for grant/handoff minting.
- * There is no admin login session in this app (session middleware is off), so minting uses a
- * server-held secret: FRAYMUS_MIRROR_OPERATOR_TOKEN when set, otherwise APP_KEY. Callers send
- * Authorization: Bearer <token> or x-fraymus-operator: <token>. The Mirror panel injects the
- * token when the HTML is served so same-origin UI keeps working; unauthenticated POSTs are refused.
+ * Operator auth for the Mirror endpoints that MINT authority: POST /api/mirror/grant (signed PermissionGrant) and
+ * POST /api/mirror/handoff (signed SVA handoff). The admin app has no user/session auth (no @adonisjs/auth, session
+ * middleware commented out in start/kernel.ts), so these routes require a server-held secret instead:
+ * FRAYMUS_MIRROR_ADMIN_TOKEN, sent as `Authorization: Bearer <token>` or `x-fraymus-admin-token: <token>`.
+ *
+ * Fails closed: when the secret is not configured, minting is disabled (503) rather than open. Pure apart from
+ * node:crypto so the unit tests can exercise it without booting AdonisJS.
  */
-import { timingSafeEqual } from 'node:crypto'
+import { createHash, timingSafeEqual } from 'node:crypto'
 
-export const MIRROR_OPERATOR_HEADER = 'x-fraymus-operator'
+export const OPERATOR_TOKEN_ENV = 'FRAYMUS_MIRROR_ADMIN_TOKEN'
+export const OPERATOR_TOKEN_HEADER = 'x-fraymus-admin-token'
+/** Shorter secrets are treated as unset so a placeholder like "x" can never open minting. */
+export const MIN_OPERATOR_TOKEN_LENGTH = 16
 
-export function resolveMirrorOperatorToken(operatorToken: string | undefined, appKey: string): string {
-  const t = (operatorToken ?? '').trim()
-  return t || appKey
+export type OperatorAuthResult = { ok: true } | { ok: false; status: 401 | 503; error: string }
+
+/** Reads the presented token from Authorization: Bearer or the x-fraymus-admin-token header. */
+export function presentedOperatorToken(
+  header: (name: string) => string | undefined | null
+): string | null {
+  const auth = String(header('authorization') ?? '').trim()
+  const m = /^Bearer\s+(.+)$/i.exec(auth)
+  if (m && m[1].trim()) return m[1].trim()
+  const h = String(header(OPERATOR_TOKEN_HEADER) ?? '').trim()
+  return h || null
 }
 
-export function extractBearer(authorization: string | null | undefined): string | null {
-  if (!authorization) return null
-  const m = /^Bearer\s+(\S+)/i.exec(authorization.trim())
-  return m ? m[1] : null
+function digest(s: string): Buffer {
+  return createHash('sha256').update(s, 'utf8').digest()
 }
 
-function safeEqual(a: string, b: string): boolean {
-  const ba = Buffer.from(a)
-  const bb = Buffer.from(b)
-  if (ba.length !== bb.length) return false
-  return timingSafeEqual(ba, bb)
-}
-
-export type MirrorAuthResult = { ok: true } | { ok: false; status: 401; error: string }
-
-/** Pure check used by the middleware and unit tests. */
-export function authorizeMirrorOperator(input: {
-  authorization?: string | null
-  operatorHeader?: string | null
-  expectedToken: string
-}): MirrorAuthResult {
-  const expected = (input.expectedToken ?? '').trim()
-  if (!expected) return { ok: false, status: 401, error: 'mirror operator credentials are not configured' }
-  const provided =
-    extractBearer(input.authorization) ??
-    (typeof input.operatorHeader === 'string' && input.operatorHeader.trim() ? input.operatorHeader.trim() : null)
-  if (!provided || !safeEqual(provided, expected)) {
-    return { ok: false, status: 401, error: 'mirror operator credentials required' }
+/** Constant-time comparison of the presented token against the configured secret. */
+export function checkOperatorToken(
+  presented: string | null | undefined,
+  configured: string | null | undefined
+): OperatorAuthResult {
+  const secret = String(configured ?? '').trim()
+  if (secret.length < MIN_OPERATOR_TOKEN_LENGTH) {
+    return {
+      ok: false,
+      status: 503,
+      error:
+        'Mirror grant/handoff minting is disabled: set ' +
+        OPERATOR_TOKEN_ENV +
+        ' (at least ' +
+        MIN_OPERATOR_TOKEN_LENGTH +
+        ' characters) on the server.',
+    }
   }
+  if (!presented)
+    return {
+      ok: false,
+      status: 401,
+      error:
+        'operator token required (Authorization: Bearer <token> or ' + OPERATOR_TOKEN_HEADER + ')',
+    }
+  if (!timingSafeEqual(digest(presented), digest(secret)))
+    return { ok: false, status: 401, error: 'invalid operator token' }
   return { ok: true }
+}
+
+type AuthCtx = {
+  request: { header(name: string): string | undefined | null }
+  response: { status(code: number): { json(body: unknown): unknown } }
+}
+
+/** Returns null when the caller is the operator; otherwise writes the 401/503 JSON response and returns it. */
+export function denyUnlessOperator(
+  ctx: AuthCtx,
+  configured: string | null | undefined = process.env[OPERATOR_TOKEN_ENV]
+): unknown | null {
+  const r = checkOperatorToken(
+    presentedOperatorToken((n) => ctx.request.header(n)),
+    configured
+  )
+  if (r.ok) return null
+  return ctx.response.status(r.status).json({ error: r.error })
 }

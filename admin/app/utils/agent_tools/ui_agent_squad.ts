@@ -6,7 +6,13 @@
  * browser drawer (inertia/components/ui_squad). No LLM and no network: every plan is a deterministic parse of the text.
  * Irreversible or human-gated clicks (Promote, Open GitHub PR, Clear History, Delete, Reset, ...) ALWAYS pause for a
  * real human click on a confirmation card, even with Auto-Click ON; the planner can never confirm its own gate.
+ * Gating is allowlist-first: a click auto-executes only when EVERY label it was matched on is on the safe list
+ * (navigation, refresh, copy, pre-flight, ...). Anything else, including state-changing actions such as Save,
+ * Apply update, Stop service, Restart, Kill and Trash, needs the human gate. Auto-Click defaults OFF.
  */
+
+/** Auto-Click is opt-in: the drawer starts with it OFF and the planner treats a missing flag as OFF. */
+export const AUTO_CLICK_DEFAULT = false
 
 export const PLANNER_VERSION = 'offline-deterministic-planner-v1' as const
 export type SquadAgent = '@Navigator' | '@FormPilot' | '@ClickOps' | '@UXAuditor'
@@ -47,26 +53,9 @@ export function resolveRoute(target: string): UiRoute | null {
 }
 
 // ── Human gate classification (@ClickOps) ─────────────────────────────────────────────────────────────────────────────
-/** Auto-Click starts OFF; operators must opt in. Persisted drawer state may still turn it on later. */
-export const DEFAULT_AUTO_CLICK = false
-
-/**
- * Allowlist of labels that may auto-execute when Auto-Click is ON.
- * Anything else is treated as state-changing and always pauses for a human click.
- */
-export const SAFE_AUTO_CLICK_PATTERNS: { re: RegExp; label: string }[] = [
-  { re: /^(save|saved|saving|cancel|close|dismiss|back|previous|next|continue|ok|done|got it)$/i, label: 'safe-ui' },
-  { re: /^(refresh|reload|copy|copied|search|filter|sort|show|hide|expand|collapse|select|check|uncheck)$/i, label: 'safe-view' },
-  { re: /^(run\s+)?pre-?\s?flight(\s+checks?)?$/i, label: 'preflight' },
-  { re: /^(audit|inspect)(\s+(ux|ui|this\s+page|page|screen))?$/i, label: 'audit' },
-  // Common in-app tabs / nav labels (navigation itself is a separate step; these are tab clicks)
-  { re: /^(models|home|mirror|settings|chat|maestro|docs|maps|about|support|supply depot|updates|courses)$/i, label: 'tab-nav' },
-]
-
-/** Known destructive / state-changing phrases (used for a precise gate reason; anything not allowlisted is gated anyway). */
 export const HUMAN_GATE_KEYWORDS = [
   'promote', 'open github pr', 'clear history', 'delete', 'remove', 'reset', 'wipe', 'destroy', 'force', 'publish',
-  'deploy', 'uninstall', 'purge', 'apply update', 'stop service', 'restart', 'kill', 'trash',
+  'deploy', 'uninstall', 'purge', 'apply update', 'stop service', 'restart', 'kill', 'trash', 'save',
 ] as const
 const GATE_PATTERNS: { re: RegExp; reason: string }[] = [
   { re: /\bpromot(e|es|ed|ing|ion)\b/, reason: 'promote' },
@@ -82,52 +71,60 @@ const GATE_PATTERNS: { re: RegExp; reason: string }[] = [
   { re: /\bdeploy(s|ed|ing|ment)?\b/, reason: 'deploy' },
   { re: /\buninstall(s|ed|ing)?\b/, reason: 'uninstall' },
   { re: /\bpurg(e|es|ed|ing)\b/, reason: 'purge' },
-  { re: /\bapply\b.*\b(update|updates|patch|upgrade)\b|\b(update|upgrade)\b.*\bapply\b|\bapply update\b/, reason: 'apply update' },
-  { re: /\bstop\b.*\b(service|container|server|app|process|stack)\b|\bstop service\b/, reason: 'stop service' },
-  { re: /\brestart(s|ed|ing)?\b/, reason: 'restart' },
-  { re: /\bkill(s|ed|ing)?\b/, reason: 'kill' },
-  { re: /\btrash\b|\bmove to trash\b/, reason: 'trash' },
   { re: /\b(erase|drop|truncate|revoke|overwrite|shut ?down)\b/, reason: 'irreversible' },
+  { re: /\btrash(es|ed|ing)?\b|\bbin\b|\bdiscard(s|ed|ing)?\b/, reason: 'trash' },
+  { re: /\bkill(s|ed|ing)?\b|\bterminat(e|es|ed|ing)\b|\babort(s|ed|ing)?\b/, reason: 'kill' },
+  { re: /\bre-?start(s|ed|ing)?\b|\bre-?boot(s|ed|ing)?\b|\bre-?load model\b/, reason: 'restart' },
+  { re: /\bstop(s|ped|ping)?\b|\bhalt(s|ed|ing)?\b|\bpause service\b|\bdisable(s|d)?\b/, reason: 'stop service' },
+  { re: /\bapply\b|\bupdat(e|es|ed|ing)\b|\bupgrad(e|es|ed|ing)\b|\binstall(s|ed|ing)?\b|\bdownload(s|ed|ing)?\b|\bpull model\b/, reason: 'apply update' },
+  { re: /\bapprov(e|es|ed|ing|al)\b|\bsign(s|ed|ing)?\b|\bgrant(s|ed|ing)?\b|\bconfirm(s|ed|ing)?\b|\bauthori[sz]e\b/, reason: 'approval' },
+  { re: /\brun code\b|\bexecut(e|es|ed|ing)\b|\bhandoff\b|\btrain(s|ed|ing)?\b|\bfine-?tune\b/, reason: 'execute' },
+  { re: /\bsav(e|es|ed|ing)\b|\bsubmit(s|ted|ting)?\b|\bsend(s|ing)?\b|\bpost(s|ed|ing)?\b|\bcommit(s|ted|ting)?\b|\bmerge(s|d)?\b|\bpush(es|ed|ing)?\b/, reason: 'state change' },
+  { re: /\bbuy\b|\bpurchase\b|\bpay\b|\bcheckout\b/, reason: 'purchase' },
+  { re: /\b(start|enable|launch)\s+(service|container|server|job|training|benchmark)\b|\bmove\b|\brename\b|\bimport\b|\bupload\b/, reason: 'state change' },
 ]
 
-export type GateVerdict = { requiresHumanGate: boolean; reason: string | null }
+/**
+ * Safe, read-only or navigation-only actions. A label is "safe" when it starts with one of these verbs/phrases or is
+ * a known view name (UI_ROUTES label/alias), and no GATE_PATTERN matches it. Everything else needs the human gate.
+ */
+export const SAFE_ACTION_PATTERNS: readonly RegExp[] = [
+  /^(refresh|reload( page| list| status)?|next|previous|prev|back|go back|more|less|show( more| less| details)?|hide( details)?|view( details)?|details|info|help|close|dismiss|cancel|expand|collapse|copy( \w+)*|search|filter|sort( \w+)*|preview|zoom( in| out)?|scroll|open( menu| details| panel| drawer)?|toggle (menu|sidebar|theme|details)|first|last|page \d+|\d+)$/,
+  /^(run |start |do )?(the |a )?pre-?\s?flight( checks?)?$/,
+  /^(run |start )?(an? )?(ux|ui|ux ui|ux and ui|a11y|accessibility)?\s?audit( this page| page)?$/,
+  /^(check|test) (status|connection|health)$/,
+]
 
-export function isSafeAutoClickLabel(text: string | null | undefined): boolean {
-  if (!text) return false
-  const t = String(text).toLowerCase().replace(/[_\s]+/g, ' ').trim()
-  if (!t) return false
-  return SAFE_AUTO_CLICK_PATTERNS.some((p) => p.re.test(t))
-}
-
-/** True when the text itself names a known irreversible / state-changing action (bare "Delete chat", "Promote"). */
-export function isKnownGatedPhrase(text: string | null | undefined): boolean {
-  if (!text) return false
-  const t = String(text).toLowerCase().replace(/[_\s]+/g, ' ')
-  if (/\bdata-ui-gate\s*=?\s*human\b/.test(t)) return true
+/** True when the text uses destructive/state-changing wording (deny patterns only, no allowlist). */
+export function hasGatedWording(text: string): boolean {
+  const t = String(text ?? '').toLowerCase().replace(/[_\s]+/g, ' ')
   return GATE_PATTERNS.some((p) => p.re.test(t))
 }
 
+function isSafeLabel(t: string): boolean {
+  const n = norm(t).replace(/\s+(button|tab|link)$/, '').trim()
+  if (!n) return false
+  if (SAFE_ACTION_PATTERNS.some((re) => re.test(n))) return true
+  return UI_ROUTES.some((r) => norm(r.label) === n || r.aliases.includes(n))
+}
+
+export type GateVerdict = { requiresHumanGate: boolean; reason: string | null }
+
 /**
- * Classify any label/command text.
- * Allowlist of safe actions may auto-run when Auto-Click is ON; everything else (including Apply update,
- * Stop service, Restart, Kill, Trash) ALWAYS needs a human click. autoClick never bypasses the gate.
+ * Classify any label/command text. Destructive or state-changing wording ALWAYS needs a human click, and so does any
+ * label that is not on the safe allowlist; autoClick never changes that. Only when every non-empty text is safe does
+ * the click skip the gate.
  */
 export function classifyClick(...texts: (string | null | undefined)[]): GateVerdict {
-  for (const raw of texts) {
-    if (!raw) continue
+  const present = texts.filter((x): x is string => typeof x === 'string' && x.trim() !== '')
+  for (const raw of present) {
     const t = String(raw).toLowerCase().replace(/[_\s]+/g, ' ')
     if (/\bdata-ui-gate\s*=?\s*human\b/.test(t)) return { requiresHumanGate: true, reason: 'marked human-gated' }
-  }
-  for (const raw of texts) {
-    if (!raw) continue
-    const t = String(raw).toLowerCase().replace(/[_\s]+/g, ' ')
     for (const p of GATE_PATTERNS) if (p.re.test(t)) return { requiresHumanGate: true, reason: p.reason }
   }
-  // Prefer the concrete clickable label (later args) when deciding allowlist membership.
-  for (let i = texts.length - 1; i >= 0; i--) {
-    if (isSafeAutoClickLabel(texts[i])) return { requiresHumanGate: false, reason: null }
-  }
-  return { requiresHumanGate: true, reason: 'state-changing' }
+  if (!present.length) return { requiresHumanGate: true, reason: 'not on the safe-action allowlist' }
+  for (const raw of present) if (!isSafeLabel(raw)) return { requiresHumanGate: true, reason: 'not on the safe-action allowlist' }
+  return { requiresHumanGate: false, reason: null }
 }
 
 // ── Page snapshots handed in by the browser (or by tests) ─────────────────────────────────────────────────────────────
@@ -278,7 +275,7 @@ const AUDIT_RE = /\b(audit|ux|a11y|accessibility|inspect\s+(this\s+)?(page|scree
 const PREFLIGHT_RE = /\bpre-?\s?flight\b/i
 
 export function planUiCommand(input: string, context: UiContext): UiPlan {
-  const ctx: UiContext = { path: context?.path ?? '/', autoClick: Boolean(context?.autoClick), fields: context?.fields ?? [], clickables: context?.clickables ?? [] }
+  const ctx: UiContext = { path: context?.path ?? '/', autoClick: context?.autoClick === true ? true : AUTO_CLICK_DEFAULT, fields: context?.fields ?? [], clickables: context?.clickables ?? [] }
   const text = String(input ?? '').trim()
   const plan: UiPlan = { plannerVersion: PLANNER_VERSION, input: text, status: 'empty', agents: [], steps: [], summary: '', unparsed: [] }
   if (!text) { plan.summary = 'Tell the squad what to navigate, fill, click or audit.'; return plan }
@@ -300,8 +297,7 @@ export function planUiCommand(input: string, context: UiContext): UiPlan {
     if ((m = FILL_WITH_RE.exec(c))) { plan.steps.push(bestFillSplit(c, m[1], m[2], ctx)); continue }
     if ((m = TYPE_INTO_RE.exec(c))) { plan.steps.push(fillStep(m[2], m[1], ctx)); continue }
     if ((m = CLICK_RE.exec(c)) || (m = RUN_RE.exec(c))) { plan.steps.push(clickStep(m[1], ctx)); continue }
-    // Bare destructive phrases ("Delete chat", "Promote") become click steps; unknown prose stays unrecognized.
-    if (isKnownGatedPhrase(c)) { plan.steps.push(clickStep(c, ctx)); continue }
+    if (hasGatedWording(c)) { plan.steps.push(clickStep(c, ctx)); continue } // bare "Delete chat", "Promote"
     const route = resolveRoute(c)
     if (route) { plan.steps.push({ kind: 'navigate', agent: '@Navigator', path: route.path, label: route.label, inertia: route.inertia }); continue }
     plan.unparsed.push(c)
@@ -553,7 +549,7 @@ export function sha256Hex(message: string): string {
 }
 
 export const SQUAD_GREETING =
-  'Autonomous UI Agent Squad online. I can navigate views, fill any text field, click safe buttons, and run live UX/UI audits across every screen. Irreversible or human-gated actions (Promote, Open GitHub PR, Clear History, Delete, Reset) always pause for your click.'
+  'Autonomous UI Agent Squad online. I can navigate views, fill any text field, click safe buttons, and run live UX/UI audits across every screen. Auto-Click starts OFF. Irreversible or human-gated actions (Promote, Open GitHub PR, Clear History, Delete, Reset) always pause for your click, and so does anything that changes state (Save, Apply update, Stop service, Restart, Kill, Trash).'
 export const SQUAD_QUICK_CHIPS = [
   'Audit UX & UI on this page',
   'Go to Mirror and run pre-flight checks',

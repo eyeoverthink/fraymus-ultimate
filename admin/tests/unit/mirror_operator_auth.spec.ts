@@ -3,78 +3,42 @@
  */
 import * as assert from 'node:assert/strict'
 import { test } from 'node:test'
-import {
-  authorizeMirrorOperator,
-  extractBearer,
-  resolveMirrorOperatorToken,
-} from '../../app/utils/fraymus_mirror/operator_auth.js'
-import { resolveCorsOrigins, isOriginAllowed } from '../../app/utils/cors_origins.js'
+import { checkOperatorToken, presentedOperatorToken } from '../../app/utils/fraymus_mirror/operator_auth.js'
+import { parseAllowedOrigins, isAllowedOrigin } from '../../app/utils/cors_origins.js'
 
-test('resolveMirrorOperatorToken prefers FRAYMUS_MIRROR_OPERATOR_TOKEN over APP_KEY', () => {
-  assert.equal(resolveMirrorOperatorToken('op-secret', 'app-key'), 'op-secret')
-  assert.equal(resolveMirrorOperatorToken('', 'app-key'), 'app-key')
-  assert.equal(resolveMirrorOperatorToken(undefined, 'app-key'), 'app-key')
-  assert.equal(resolveMirrorOperatorToken('  tok  ', 'app-key'), 'tok')
-})
-
-test('extractBearer reads Authorization: Bearer tokens', () => {
-  assert.equal(extractBearer('Bearer abc.def'), 'abc.def')
-  assert.equal(extractBearer('bearer xyz'), 'xyz')
-  assert.equal(extractBearer('Basic nope'), null)
-  assert.equal(extractBearer(null), null)
-  assert.equal(extractBearer(''), null)
-})
-
-test('authorizeMirrorOperator rejects unauthenticated grant/handoff minting', () => {
+test('operator authentication accepts the configured secret and rejects missing or invalid credentials', () => {
   const expected = 'mirror-op-secret'
-  assert.deepEqual(authorizeMirrorOperator({ expectedToken: expected }), {
-    ok: false,
-    status: 401,
-    error: 'mirror operator credentials required',
-  })
-  assert.deepEqual(authorizeMirrorOperator({ authorization: 'Bearer wrong', expectedToken: expected }), {
-    ok: false,
-    status: 401,
-    error: 'mirror operator credentials required',
-  })
-  assert.deepEqual(authorizeMirrorOperator({ operatorHeader: 'wrong', expectedToken: expected }), {
-    ok: false,
-    status: 401,
-    error: 'mirror operator credentials required',
-  })
-  assert.deepEqual(authorizeMirrorOperator({ expectedToken: '' }), {
-    ok: false,
-    status: 401,
-    error: 'mirror operator credentials are not configured',
-  })
+  for (const headers of <Record<string, string>[]>[
+    { authorization: ['Bearer', expected].join(' ') },
+    { 'x-fraymus-admin-token': expected },
+  ]) {
+    const token = presentedOperatorToken((name) => headers[name])
+    assert.deepEqual(checkOperatorToken(token, expected), { ok: true })
+  }
+  assert.equal(presentedOperatorToken(() => undefined), null)
+  assert.equal(presentedOperatorToken((name) => name === 'authorization' ? 'Basic nope' : undefined), null)
+  for (const token of [null, 'wrong', 'short']) {
+    const result = checkOperatorToken(token, expected)
+    assert.equal(result.ok, false)
+    if (!result.ok) assert.equal(result.status, 401)
+  }
+  for (const secret of ['', undefined, 'short']) {
+    const result = checkOperatorToken(expected, secret)
+    assert.equal(result.ok, false)
+    if (!result.ok) assert.equal(result.status, 503)
+  }
 })
 
-test('authorizeMirrorOperator accepts Bearer or x-fraymus-operator with the server secret', () => {
-  const expected = 'mirror-op-secret'
-  assert.deepEqual(authorizeMirrorOperator({ authorization: 'Bearer mirror-op-secret', expectedToken: expected }), {
-    ok: true,
-  })
-  assert.deepEqual(authorizeMirrorOperator({ operatorHeader: 'mirror-op-secret', expectedToken: expected }), {
-    ok: true,
-  })
-  // Wrong length must not throw from timingSafeEqual
-  assert.equal(authorizeMirrorOperator({ authorization: 'Bearer short', expectedToken: expected }).ok, false)
-})
-
-test('resolveCorsOrigins uses CORS_ORIGINS or falls back to the app URL origin', () => {
-  assert.deepEqual(resolveCorsOrigins('https://a.example, https://b.example', 'http://ignored'), [
-    'https://a.example',
-    'https://b.example',
+test('CORS allows only configured, valid origins', () => {
+  assert.deepEqual(parseAllowedOrigins('https://a.example, https://b.example'), [
+    'https://a.example', 'https://b.example',
   ])
-  assert.deepEqual(resolveCorsOrigins('*', 'http://localhost:8080'), ['http://localhost:8080'])
-  assert.deepEqual(resolveCorsOrigins('', 'http://192.168.1.10:8080/home'), ['http://192.168.1.10:8080'])
-  assert.deepEqual(resolveCorsOrigins(undefined, 'not-a-url'), [])
-  assert.deepEqual(resolveCorsOrigins(undefined, undefined), [])
-})
-
-test('isOriginAllowed only reflects configured origins', () => {
+  assert.deepEqual(parseAllowedOrigins('*'), [])
+  assert.deepEqual(parseAllowedOrigins('http://192.168.1.10:8080/home'), ['http://192.168.1.10:8080'])
+  assert.deepEqual(parseAllowedOrigins('not-a-url'), [])
+  assert.deepEqual(parseAllowedOrigins(undefined), [])
   const allowed = ['http://localhost:8080', 'https://nomad.local']
-  assert.equal(isOriginAllowed(null, allowed), true)
-  assert.equal(isOriginAllowed('http://localhost:8080', allowed), true)
-  assert.equal(isOriginAllowed('https://evil.example', allowed), false)
+  assert.equal(isAllowedOrigin(null, allowed), false)
+  assert.equal(isAllowedOrigin('http://localhost:8080', allowed), true)
+  assert.equal(isAllowedOrigin('https://evil.example', allowed), false)
 })

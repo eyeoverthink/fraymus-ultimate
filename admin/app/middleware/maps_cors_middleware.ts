@@ -2,7 +2,7 @@ import type { HttpContext } from '@adonisjs/core/http'
 import type { NextFn } from '@adonisjs/core/types/http'
 import { posix } from 'node:path'
 
-// Global CORS is limited to CORS_ORIGINS / the app URL origin (credentials: true).
+// Global CORS is limited to CORS_ALLOWED_ORIGINS (credentials: true).
 // Map tiles still need anonymous read-only CORS for cross-origin map clients.
 // Scope that to map tiles/assets and the one JSON route another app actually
 // reads, GET/HEAD/OPTIONS only.
