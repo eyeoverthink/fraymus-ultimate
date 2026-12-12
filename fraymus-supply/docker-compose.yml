@@ -1,0 +1,91 @@
+# fraymus-supply: Gitea, Code-Server, Uptime Kuma, FileBrowser and Excalidraw for Fraymus Ultimate.
+# Host-agnostic: set SUPPLY_HOST in .env (defaults to localhost). Secrets come only from .env (never committed).
+#   cp .env.example .env && chmod 600 .env   # then set CODE_SERVER_PASSWORD
+#   ./prep.sh && docker compose up -d && docker compose ps
+# Every service is on the dedicated "fraymus-supply" bridge only. It is never attached to fraymus_agent (the Maestro
+# sandbox network) or project-nomad_default; isolate.sh adds the firewall rule that keeps the sandbox from reaching
+# these containers through their published ports.
+name: fraymus-supply
+
+services:
+  gitea:
+    image: gitea/gitea:latest
+    container_name: fraymus-gitea
+    restart: unless-stopped
+    environment:
+      - USER_UID=${SUPPLY_UID:-1000}
+      - USER_GID=${SUPPLY_GID:-1000}
+      - TZ=${TZ:-America/Los_Angeles}
+      - GITEA__server__ROOT_URL=http://${SUPPLY_HOST:-localhost}:3000/
+      - GITEA__server__SSH_DOMAIN=${SUPPLY_HOST:-localhost}
+      - GITEA__server__SSH_PORT=2222
+      - GITEA__service__DISABLE_REGISTRATION=${GITEA_DISABLE_REGISTRATION:-false}
+    ports:
+      - "3000:3000"
+      - "2222:22"
+    volumes:
+      - ./data/gitea:/data
+    networks:
+      - fraymus-supply
+
+  code-server:
+    image: lscr.io/linuxserver/code-server:latest
+    container_name: fraymus-code-server
+    restart: unless-stopped
+    environment:
+      - PUID=${SUPPLY_UID:-1000}
+      - PGID=${SUPPLY_GID:-1000}
+      - TZ=America/Los_Angeles
+      - PASSWORD=${CODE_SERVER_PASSWORD:?Set CODE_SERVER_PASSWORD in .env}
+      - DEFAULT_WORKSPACE=/config/workspace
+    ports:
+      - "8443:8443"
+    volumes:
+      - ./data/code-server:/config
+      # Mount your Fraymus repos/workspace folder here so you can edit them in-browser
+      - ${SUPPLY_WORKSPACE:-./workspace}:/config/workspace
+    networks:
+      - fraymus-supply
+
+  uptime-kuma:
+    image: louislam/uptime-kuma:1
+    container_name: fraymus-uptime-kuma
+    restart: unless-stopped
+    environment:
+      - TZ=${TZ:-America/Los_Angeles}
+    ports:
+      - "3001:3001"
+    volumes:
+      - ./data/uptime-kuma:/app/data
+    # Docker-socket monitoring is opt-in (the socket is full Docker API access even when mounted :ro):
+    #   docker compose -f docker-compose.yml -f compose.docker-socket.yml up -d
+    networks:
+      - fraymus-supply
+
+  filebrowser:
+    image: filebrowser/filebrowser:latest
+    container_name: fraymus-filebrowser
+    restart: unless-stopped
+    ports:
+      - "8086:80"
+    volumes:
+      # Root that FileBrowser shows (ZIMs, models, receipts...). Set SUPPLY_FILES in .env.
+      - ${SUPPLY_FILES:-./workspace}:/srv
+      - ./data/filebrowser/filebrowser.db:/database/filebrowser.db
+      - ./data/filebrowser/settings.json:/config/settings.json
+    networks:
+      - fraymus-supply
+
+  excalidraw:
+    image: excalidraw/excalidraw:latest
+    container_name: fraymus-excalidraw
+    restart: unless-stopped
+    ports:
+      - "8087:80"
+    networks:
+      - fraymus-supply
+
+networks:
+  fraymus-supply:
+    name: fraymus-supply
+    driver: bridge

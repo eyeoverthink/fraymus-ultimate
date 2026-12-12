@@ -18,6 +18,9 @@ import HomeController from '#controllers/home_controller'
 import MapsController from '#controllers/maps_controller'
 import NomadMdController from '#controllers/nomad_md_controller'
 import OllamaController from '#controllers/ollama_controller'
+import AgentMediaController from '#controllers/agent_media_controller'
+import AgentStatusController from '#controllers/agent_status_controller'
+import DuetController from '#controllers/duet_controller'
 import OpenApiController from '#controllers/openapi_controller'
 import RagController from '#controllers/rag_controller'
 import SettingsController from '#controllers/settings_controller'
@@ -26,6 +29,8 @@ import SystemController from '#controllers/system_controller'
 import CollectionUpdatesController from '#controllers/collection_updates_controller'
 import CreatorPacksController from '#controllers/creator_packs_controller'
 import ZimController from '#controllers/zim_controller'
+import FraymusMirrorController from '#controllers/fraymus_mirror_controller'
+import FraymusSuiteController from '#controllers/fraymus_suite_controller'
 import router from '@adonisjs/core/services/router'
 import transmit from '@adonisjs/transmit/services/main'
 import { documented } from '#start/openapi/documented'
@@ -73,17 +78,9 @@ import {
   serviceLogsValidator,
   updateCustomAppValidator,
 } from '#validators/system'
-import {
-  chatSchema,
-  unloadChatModelsSchema,
-  getAvailableModelsSchema,
-} from '#validators/ollama'
+import { chatSchema, unloadChatModelsSchema, getAvailableModelsSchema } from '#validators/ollama'
 import { getSettingSchema, updateSettingSchema } from '#validators/settings'
-import {
-  createSessionSchema,
-  updateSessionSchema,
-  addMessageSchema,
-} from '#validators/chat'
+import { createSessionSchema, updateSessionSchema, addMessageSchema } from '#validators/chat'
 import { downloadJobsByFiletypeSchema, modelNameSchema } from '#validators/download'
 import { runBenchmarkValidator, submitBenchmarkValidator } from '#validators/benchmark'
 import { healthResponse, errorResponse } from '#validators/responses/common'
@@ -101,6 +98,7 @@ transmit.registerRoutes()
 router.get('/', [HomeController, 'index'])
 router.get('/home', [HomeController, 'home'])
 router.on('/about').renderInertia('about')
+router.on('/duet').renderInertia('duet')
 router.get('/chat', [ChatsController, 'inertia'])
 router.get('/maps', [MapsController, 'index'])
 router.get('/supply-depot', [SupplyDepotController, 'index'])
@@ -161,7 +159,7 @@ router
 router
   .group(() => {
     documented(router.get('/installed', [CoursesController, 'installed']), {
-      summary: "Courses on this machine (outline or more)",
+      summary: 'Courses on this machine (outline or more)',
       tags: ['courses'],
     })
     documented(router.get('/catalog', [CoursesController, 'catalog']), {
@@ -169,11 +167,12 @@ router
       tags: ['courses'],
     })
     documented(router.get('/search', [CoursesController, 'search']), {
-      summary: "Search every lesson of the installed courses",
+      summary: 'Search every lesson of the installed courses',
       tags: ['courses'],
     })
     documented(router.get('/lessons/:id', [CoursesController, 'lesson']), {
-      summary: "A lesson or topic: its teaching, its subtopics, and what downloading it would fetch and the free space",
+      summary:
+        'A lesson or topic: its teaching, its subtopics, and what downloading it would fetch and the free space',
       tags: ['courses'],
     })
     documented(router.post('/outline', [CoursesController, 'importOutline']), {
@@ -181,11 +180,12 @@ router
       tags: ['courses'],
     })
     documented(router.post('/lessons/:id/download', [CoursesController, 'importLesson']), {
-      summary: "Download a lesson's or a whole topic's content for learners (refused if it would leave under 2 GB free)",
+      summary:
+        "Download a lesson's or a whole topic's content for learners (refused if it would leave under 2 GB free)",
       tags: ['courses'],
     })
     documented(router.get('/jobs', [CoursesController, 'jobs']), {
-      summary: "Recent outline and download jobs",
+      summary: 'Recent outline and download jobs',
       tags: ['courses'],
     })
   })
@@ -215,10 +215,13 @@ router
       summary: 'List curated map collections',
       tags: ['maps'],
     })
-    documented(router.post('/fetch-latest-collections', [MapsController, 'fetchLatestCollections']), {
-      summary: 'Fetch the latest map collections',
-      tags: ['maps'],
-    })
+    documented(
+      router.post('/fetch-latest-collections', [MapsController, 'fetchLatestCollections']),
+      {
+        summary: 'Fetch the latest map collections',
+        tags: ['maps'],
+      }
+    )
     documented(router.post('/download-base-assets', [MapsController, 'downloadBaseAssets']), {
       summary: 'Download base map assets',
       tags: ['maps'],
@@ -233,11 +236,14 @@ router
       tags: ['maps'],
       request: remoteDownloadValidator,
     })
-    documented(router.post('/download-remote-preflight', [MapsController, 'downloadRemotePreflight']), {
-      summary: 'Preflight a remote map download',
-      tags: ['maps'],
-      request: remoteDownloadValidator,
-    })
+    documented(
+      router.post('/download-remote-preflight', [MapsController, 'downloadRemotePreflight']),
+      {
+        summary: 'Preflight a remote map download',
+        tags: ['maps'],
+        request: remoteDownloadValidator,
+      }
+    )
     documented(router.post('/download-collection', [MapsController, 'downloadCollection']), {
       summary: 'Download a map collection',
       tags: ['maps'],
@@ -351,6 +357,45 @@ documented(
 // they stay clear of the `/docs/:slug` markdown catch-all above. The Scalar
 // bundle is served from this app (not a CDN) for offline appliances.
 router.get('/api/openapi.json', [OpenApiController, 'spec'])
+
+// Fraymus Ultimate (agent tools, stage 3): generated images and spoken replies, and speech in/out for the chat page
+router.get('/api/agent-media/:name', [AgentMediaController, 'show'])
+// Fraymus Ultimate (agent tools, stage 4): read-only status of MCP servers, Mender, the shell sandbox, hardware
+router.get('/api/agent/status', [AgentStatusController, 'status'])
+// Fraymus Ultimate (stage 5): Duet
+router.get('/api/duet/summary', [DuetController, 'summary'])
+router.get('/api/duet/messages', [DuetController, 'messages'])
+router.post('/api/duet/messages', [DuetController, 'post'])
+router.post('/api/duet/read', [DuetController, 'read'])
+router.post('/api/duet/approvals/:id', [DuetController, 'decide'])
+router.post('/api/duet/jobs/:id/cancel', [DuetController, 'cancelJob'])
+router.get('/api/duet/watchers', [DuetController, 'watchers'])
+router.post('/api/duet/watchers/run', [DuetController, 'runWatcher'])
+router.get('/api/agent/shell-receipts', [AgentStatusController, 'shellReceipts'])
+
+// FRAYMUS Unsloth Mirror (mirror, not copy; no Unsloth code copied): panel, skill dispatcher, OpenAI-compatible API
+router.get('/mirror', [FraymusMirrorController, 'panel'])
+// Fraymus Suite: read-only status of the fraymus-supply (Gitea, Code-Server, Uptime Kuma, FileBrowser, Excalidraw)
+// and fraymus-spine (LiteLLM, pgvector, Crawl4AI, Browserless) compose stacks
+router.get('/api/fraymus-suite/status', [FraymusSuiteController, 'status'])
+router.get('/api/mirror/status', [FraymusMirrorController, 'status'])
+router.get('/api/mirror/skills', [FraymusMirrorController, 'skills'])
+router.post('/api/mirror/grant', [FraymusMirrorController, 'grant'])
+router.post('/api/mirror/handoff', [FraymusMirrorController, 'handoff'])
+router.post('/api/mirror/skills/:ns/:name', [FraymusMirrorController, 'invoke'])
+router.get('/api/mirror/receipts', [FraymusMirrorController, 'receipts'])
+// MCP Server Bridge (JSON-RPC 2.0): tools/list + tools/call over the mirror skills, signed grant enforced
+router.post('/api/mirror/mcp', [FraymusMirrorController, 'mcp'])
+router.get('/v1/models', [FraymusMirrorController, 'models'])
+router.post('/v1/chat/completions', [FraymusMirrorController, 'chat'])
+
+router
+  .group(() => {
+    router.post('/tts', [AgentMediaController, 'tts'])
+    router.post('/stt', [AgentMediaController, 'stt'])
+    router.get('/status', [AgentMediaController, 'status'])
+  })
+  .prefix('/api/voice')
 router.get('/reference', [OpenApiController, 'reference'])
 router.get('/reference/assets/standalone.js', [OpenApiController, 'standalone'])
 
@@ -376,6 +421,8 @@ router
       tags: ['ollama'],
       request: modelNameSchema,
     })
+    // Fraymus Ultimate (stage 3): the context window and tool support of one model, for the picker's notes
+    router.get('/model-notes', [OllamaController, 'modelNotes'])
     documented(router.get('/installed-models', [OllamaController, 'installedModels']), {
       summary: 'List installed models',
       tags: ['ollama'],
@@ -622,11 +669,14 @@ router
       tags: ['system'],
       request: installServiceValidator,
     })
-    documented(router.post('/services/force-reinstall', [SystemController, 'forceReinstallService']), {
-      summary: 'Force reinstall a service',
-      tags: ['system'],
-      request: installServiceValidator,
-    })
+    documented(
+      router.post('/services/force-reinstall', [SystemController, 'forceReinstallService']),
+      {
+        summary: 'Force reinstall a service',
+        tags: ['system'],
+        request: installServiceValidator,
+      }
+    )
     documented(router.post('/services/uninstall', [SystemController, 'uninstallService']), {
       summary: 'Uninstall a service',
       tags: ['system'],
@@ -645,11 +695,14 @@ router
       summary: 'Suggest an available custom port',
       tags: ['system'],
     })
-    documented(router.post('/services/preflight-custom', [SystemController, 'preflightCustomApp']), {
-      summary: 'Preflight a custom app install',
-      tags: ['system'],
-      request: preflightCustomValidator,
-    })
+    documented(
+      router.post('/services/preflight-custom', [SystemController, 'preflightCustomApp']),
+      {
+        summary: 'Preflight a custom app install',
+        tags: ['system'],
+        request: preflightCustomValidator,
+      }
+    )
     documented(router.post('/services/custom', [SystemController, 'createCustomApp']), {
       summary: 'Create a custom app',
       tags: ['system'],
@@ -660,11 +713,14 @@ router
       tags: ['system'],
       request: updateCustomAppValidator,
     })
-    documented(router.post('/services/custom/update', [SystemController, 'updateCustomApp_pullLatest']), {
-      summary: 'Pull the latest version of a custom app',
-      tags: ['system'],
-      request: installServiceValidator,
-    })
+    documented(
+      router.post('/services/custom/update', [SystemController, 'updateCustomApp_pullLatest']),
+      {
+        summary: 'Pull the latest version of a custom app',
+        tags: ['system'],
+        request: installServiceValidator,
+      }
+    )
     documented(router.delete('/services/custom', [SystemController, 'deleteCustomApp']), {
       summary: 'Delete a custom app',
       tags: ['system'],
@@ -700,10 +756,13 @@ router
       summary: 'Get service stats',
       tags: ['system'],
     })
-    documented(router.get('/services/:name/available-versions', [SystemController, 'getAvailableVersions']), {
-      summary: 'List available service versions',
-      tags: ['system'],
-    })
+    documented(
+      router.get('/services/:name/available-versions', [SystemController, 'getAvailableVersions']),
+      {
+        summary: 'List available service versions',
+        tags: ['system'],
+      }
+    )
     documented(router.post('/services/update', [SystemController, 'updateService']), {
       summary: 'Update a service',
       tags: ['system'],
@@ -714,19 +773,28 @@ router
       tags: ['system'],
       request: setServiceAutoUpdateValidator,
     })
-    documented(router.get('/apps/auto-update/status', [SystemController, 'getAppAutoUpdateStatus']), {
-      summary: 'Get app auto-update status',
-      tags: ['system'],
-    })
-    documented(router.get('/content/auto-update/status', [SystemController, 'getContentAutoUpdateStatus']), {
-      summary: 'Get content auto-update status',
-      tags: ['system'],
-    })
-    documented(router.post('/subscribe-release-notes', [SystemController, 'subscribeToReleaseNotes']), {
-      summary: 'Subscribe to release notes',
-      tags: ['system'],
-      request: subscribeToReleaseNotesValidator,
-    })
+    documented(
+      router.get('/apps/auto-update/status', [SystemController, 'getAppAutoUpdateStatus']),
+      {
+        summary: 'Get app auto-update status',
+        tags: ['system'],
+      }
+    )
+    documented(
+      router.get('/content/auto-update/status', [SystemController, 'getContentAutoUpdateStatus']),
+      {
+        summary: 'Get content auto-update status',
+        tags: ['system'],
+      }
+    )
+    documented(
+      router.post('/subscribe-release-notes', [SystemController, 'subscribeToReleaseNotes']),
+      {
+        summary: 'Subscribe to release notes',
+        tags: ['system'],
+        request: subscribeToReleaseNotesValidator,
+      }
+    )
     documented(router.get('/latest-version', [SystemController, 'checkLatestVersion']), {
       summary: 'Check the latest available version',
       tags: ['system'],

@@ -12,7 +12,10 @@ import {
   parseUserContextCap,
   resolveContextWindow,
   type ContextWindowDecision,
+  parseContextOverrides,
 } from '../utils/context_window.js'
+
+export { parseContextOverrides }
 
 /**
  * Decides how large a context window each chat model gets, and then holds that
@@ -83,6 +86,16 @@ export class ContextWindowService {
         `[ContextWindow] ${model}: no model metadata available, budgeting at ${decision.contextWindow}`
       )
       return decision
+    }
+
+    // Fraymus Ultimate (stage 3): a window measured on this machine for this model (NOMAD_CONTEXT_OVERRIDES, e.g.
+    // "qwen3:14b=16384", the largest that stayed 100% on the GPU) replaces the estimate. Never above the trained
+    // context; a user cap (ai.contextWindow) still lowers it.
+    const measured = parseContextOverrides(process.env.NOMAD_CONTEXT_OVERRIDES)[model]
+    if (measured) {
+      const contextWindow = Math.min(measured, info.contextLength ?? measured, userCap ?? measured)
+      logger.info(`[ContextWindow] ${model}: ${contextWindow} tokens (measured override)`)
+      return { contextWindow, limitedBy: 'user' }
     }
 
     const kvBytesPerToken =

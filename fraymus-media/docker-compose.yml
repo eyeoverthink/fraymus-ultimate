@@ -1,0 +1,82 @@
+# fraymus-media: Phase 2 Creative Media Stack (TEMPLATE - not started on fraymus-home yet).
+# ComfyUI (GPU profile), Speaches (faster-whisper STT + Kokoro TTS), headless Blender (bpy) + FFmpeg worker.
+# Own bridge network "fraymus-media"; never fraymus_agent. Start only what you need:
+#   docker compose --profile audio up -d          # Speaches (CPU ok)
+#   docker compose --profile worker up -d         # FFmpeg + Blender worker
+#   docker compose --profile gpu up -d            # ComfyUI (NVIDIA GPU + nvidia-container-toolkit)
+name: fraymus-media
+
+services:
+  comfyui:
+    profiles: ["gpu"]
+    image: ${COMFYUI_IMAGE:-yanwk/comfyui-boot:cu128-slim}
+    container_name: fraymus-comfyui
+    restart: unless-stopped
+    environment:
+      - TZ=${TZ:-UTC}
+      - CLI_ARGS=${COMFYUI_CLI_ARGS:-}
+    volumes:
+      - ${MEDIA_MODELS_DIR:-./data/comfyui/models}:/root/ComfyUI/models
+      - ./data/comfyui/output:/root/ComfyUI/output
+      - ./data/comfyui/custom_nodes:/root/ComfyUI/custom_nodes
+    ports:
+      - "${MEDIA_PRIVATE_BIND:-127.0.0.1}:${COMFYUI_PORT:-8188}:8188"
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8188/system_stats', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 120s
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    networks: [fraymus-media]
+
+  speaches:
+    profiles: ["audio"]
+    image: ${SPEACHES_IMAGE:-ghcr.io/speaches-ai/speaches:latest-cpu}
+    container_name: fraymus-speaches
+    restart: unless-stopped
+    environment:
+      - TZ=${TZ:-UTC}
+      - WHISPER__MODEL=${WHISPER_MODEL:-Systran/faster-whisper-small}
+      - API_KEY=${SPEACHES_API_KEY:?run ./prep.sh}
+    volumes:
+      - ./data/speaches:/home/ubuntu/.cache/huggingface/hub
+    ports:
+      - "${MEDIA_PRIVATE_BIND:-127.0.0.1}:${SPEACHES_PORT:-8010}:8000"
+    healthcheck:
+      # /health needs the API key too
+      test: ["CMD", "python3", "-c", "import os,urllib.request as u; u.urlopen(u.Request('http://localhost:8000/health', headers={'Authorization': 'Bearer ' + os.environ['API_KEY']}), timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+    networks: [fraymus-media]
+
+  media-worker:
+    profiles: ["worker"]
+    # Built locally from ./worker (Debian + Blender bpy + FFmpeg, headless; no desktop/VNC is published).
+    build: ./worker
+    image: ${MEDIA_WORKER_IMAGE:-fraymus-media-worker:local}
+    container_name: fraymus-media-worker
+    restart: unless-stopped
+    environment:
+      - TZ=${TZ:-UTC}
+    volumes:
+      - ${MEDIA_JOBS_DIR:-./data/jobs}:/jobs
+    network_mode: none
+    healthcheck:
+      test: ["CMD-SHELL", "ffmpeg -hide_banner -version >/dev/null && blender --version >/dev/null"]
+      interval: 60s
+      timeout: 20s
+      retries: 3
+
+networks:
+  fraymus-media:
+    name: fraymus-media
+    driver: bridge

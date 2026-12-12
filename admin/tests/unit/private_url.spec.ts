@@ -44,7 +44,7 @@ test('blocks localhost, including mixed-case and trailing-root-dot forms (#911)'
 test('allows RFC1918 LAN literals, bare LAN hostnames, and public FQDNs', () => {
   expectAllowed('http://10.0.0.2/file.zim')
   expectAllowed('http://172.16.0.2/file.zim')
-  expectAllowed('http://192.168.1.10/file.zim')
+  expectAllowed('http://192.168.250.10/file.zim')
   expectAllowed('http://nomad3/file.zim')
   expectAllowed('http://my-nas.local/file.zim')
   expectAllowed('https://downloads.example.com/file.zim')

@@ -1,0 +1,98 @@
+# fraymus-spine LiteLLM = the Synapse Bus (/v1/chat/completions, /v1/models, /health/liveliness).
+# Failover chain (same as AI Studio): fraymus-local (host Ollama) -> fraymus-gemini (only works when GEMINI_API_KEY
+# is set) -> fraymus-offline (a clear OFFLINE error, never a fake answer). All values come from env (.env).
+# Layer 5 tiers (DE-FRAYMED): fraymus-reflex -> fraymus-reflex-fallback -> fraymus-offline (never a cloud hop) and
+# fraymus-deliberate -> fraymus-deliberate-fallback -> fraymus-local -> fraymus-gemini -> fraymus-offline. All four default
+# to the pulled llama3.1:8b; see .env.example for the recommended overrides once the bigger models are pulled.
+# Model attribution: LiteLLM returns x-litellm-model-group / x-litellm-model-id / x-litellm-model-api-base /
+# x-litellm-attempted-fallbacks headers on every response.
+model_list:
+  - model_name: fraymus-local
+    litellm_params:
+      model: os.environ/FRAYMUS_LOCAL_MODEL
+      api_base: os.environ/OLLAMA_API_BASE
+      timeout: 120
+    model_info:
+      id: fraymus-local-ollama
+      description: "Local Ollama on this host (free, private)"
+  - model_name: fraymus-reflex
+    litellm_params:
+      model: os.environ/FRAYMUS_REFLEX_MODEL
+      api_base: os.environ/OLLAMA_API_BASE
+      timeout: 60
+    model_info:
+      id: fraymus-reflex-ollama
+      description: "Reflex tier: small local model for heartbeats, classification, syntax checks (free, private, no cloud hop)"
+  - model_name: fraymus-reflex-fallback
+    litellm_params:
+      model: os.environ/FRAYMUS_REFLEX_FALLBACK_MODEL
+      api_base: os.environ/OLLAMA_API_BASE
+      timeout: 120
+    model_info:
+      id: fraymus-reflex-fallback-ollama
+      description: "Reflex tier fallback: next local model (free, private)"
+  - model_name: fraymus-deliberate
+    litellm_params:
+      model: os.environ/FRAYMUS_DELIBERATE_MODEL
+      api_base: os.environ/OLLAMA_API_BASE
+      timeout: 300
+    model_info:
+      id: fraymus-deliberate-ollama
+      description: "Deliberate tier: largest local reasoning model for council deliberation, synthesis and planning (free, private)"
+  - model_name: fraymus-deliberate-fallback
+    litellm_params:
+      model: os.environ/FRAYMUS_DELIBERATE_FALLBACK_MODEL
+      api_base: os.environ/OLLAMA_API_BASE
+      timeout: 300
+    model_info:
+      id: fraymus-deliberate-fallback-ollama
+      description: "Deliberate tier fallback: second local reasoning model (free, private)"
+  - model_name: fraymus-gemini
+    litellm_params:
+      model: os.environ/FRAYMUS_GEMINI_MODEL
+      api_key: os.environ/GEMINI_API_KEY
+      rpm: 10
+      timeout: 60
+    model_info:
+      id: fraymus-gemini-cloud
+      description: "Gemini API (cloud; only active when GEMINI_API_KEY is set; quota-guarded)"
+  - model_name: fraymus-offline
+    litellm_params:
+      model: openai/fraymus-offline
+      api_key: "not-a-secret"
+      # Raises a real error (HTTP 500, model group fraymus-offline) instead of a fake completion:
+      # FRAYMUS OFFLINE = no local Ollama at OLLAMA_API_BASE and no Gemini key/quota.
+      mock_response: "litellm.InternalServerError"
+    model_info:
+      id: fraymus-offline
+      description: "Terminal step of the chain: a clear offline error"
+
+router_settings:
+  routing_strategy: simple-shuffle
+  num_retries: 1
+  timeout: 120
+  allowed_fails: 2
+  cooldown_time: 30
+  fallbacks:
+    - fraymus-local: ["fraymus-gemini", "fraymus-offline"]
+    - fraymus-gemini: ["fraymus-offline"]
+    # Reflex never leaves the box: no Gemini hop.
+    - fraymus-reflex: ["fraymus-reflex-fallback", "fraymus-offline"]
+    - fraymus-reflex-fallback: ["fraymus-offline"]
+    # Deliberate stays local first; Gemini (metered, needs GEMINI_API_KEY) only after every local model failed.
+    - fraymus-deliberate: ["fraymus-deliberate-fallback", "fraymus-local", "fraymus-gemini", "fraymus-offline"]
+    - fraymus-deliberate-fallback: ["fraymus-local", "fraymus-gemini", "fraymus-offline"]
+
+litellm_settings:
+  drop_params: true
+  # Global spend guard (USD per budget_duration) across the proxy; local Ollama costs 0, Gemini is metered.
+  max_budget: os.environ/LITELLM_MAX_BUDGET_USD
+  budget_duration: 30d
+  request_timeout: 120
+  json_logs: true
+  turn_off_message_logging: true
+
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY
+  database_url: os.environ/DATABASE_URL
+  max_request_size_mb: 10

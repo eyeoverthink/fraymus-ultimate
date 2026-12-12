@@ -27,6 +27,7 @@ import LinkTileModal from '~/components/LinkTileModal'
 import { IconPlus, IconPencil, IconTrash, IconExternalLink } from '@tabler/icons-react'
 import { useState } from 'react'
 import { linkTileColor } from '../../constants/link_tile_colors'
+import { FraymusSuiteRow } from '~/components/FraymusSuite'
 
 // Maps is a Core Capability (display_order: 4)
 const MAPS_ITEM = {
@@ -61,7 +62,7 @@ const SYSTEM_ITEMS = [
     to: '/easy-setup',
     target: '',
     description:
-      'Not sure where to start? Use the setup wizard to quickly configure your NOMAD!',
+      'Not sure where to start? Use the setup wizard to quickly configure Fraymus Core!',
     icon: <IconBolt size={48} />,
     installed: true,
     displayOrder: 50,
@@ -91,7 +92,7 @@ const SYSTEM_ITEMS = [
     label: 'Settings',
     to: '/settings/system',
     target: '',
-    description: 'Configure your NOMAD settings',
+    description: 'Configure your Fraymus Core settings',
     icon: <IconSettings size={48} />,
     installed: true,
     displayOrder: 53,
@@ -266,6 +267,7 @@ export default function Home(props: {
           </div>
         )
       }
+      <FraymusSuiteRow />
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 p-4">
         {items.map((item) => {
           const isEasySetup = item.label === 'Easy Setup'
@@ -291,7 +293,7 @@ export default function Home(props: {
               {isLinkTile && (
                 <span
                   className={`absolute top-2 left-2 ${tileColor.marker}`}
-                  title="A shortcut you added. NOMAD does not manage this."
+                  title="A shortcut you added. Fraymus Core does not manage this."
                 >
                   <IconExternalLink size={16} />
                 </span>

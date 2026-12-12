@@ -55,6 +55,11 @@ export class RagPipelineService {
     private relevanceJudge: RelevanceJudgeService
   ) {}
 
+  /** Fraymus Ultimate (stage 3): the context window chats with this model get (for the model picker's note). */
+  public windowFor(model: string): Promise<number> {
+    return this.contextWindowService.windowFor(model)
+  }
+
   /** Outpost: the offline library, asked when document search finds nothing. Replaceable in tests. */
   library: Pick<LibrarySearchService, 'ground'> = new LibrarySearchService()
   /** Fraymus Ultimate: place questions answered from the offline maps. Replaceable in tests. */
@@ -89,6 +94,10 @@ export class RagPipelineService {
     if (callerSystem.length === 0) {
       logger.debug('[RagPipeline] Injecting system prompt')
       systemBlocks.push({ role: 'system', content: SYSTEM_PROMPTS.default })
+    }
+    // Fraymus Ultimate: a question about the assistant itself gets the live description of this install
+    if (opts.selfDescription) {
+      systemBlocks.push({ role: 'system', content: opts.selfDescription })
     }
 
     // The user-managed NOMAD.md goes in front of the formatting prompt so the

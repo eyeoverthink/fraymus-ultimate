@@ -1,11 +1,18 @@
 import { inject } from '@adonisjs/core'
 import OpenAI from 'openai'
-import type { ChatCompletionChunk, ChatCompletionMessageParam } from 'openai/resources/chat/completions.js'
+import type {
+  ChatCompletionChunk,
+  ChatCompletionMessageParam,
+} from 'openai/resources/chat/completions.js'
 import type { Stream } from 'openai/streaming.js'
 import { Ollama } from 'ollama'
 import { ThinkTagSplitter, normalizeNonStreamed } from '../utils/think_stream.js'
 import { readContextLength, readModelfileNumCtx } from '../utils/context_window.js'
-import { compatSamplerParams, nativeSamplerOptions, readModelfileSamplers } from '../utils/sampler.js'
+import {
+  compatSamplerParams,
+  nativeSamplerOptions,
+  readModelfileSamplers,
+} from '../utils/sampler.js'
 import { NomadOllamaModel, SamplerProfile } from '../../types/ollama.js'
 import { EMBEDDING_MODEL_NAME, FALLBACK_RECOMMENDED_OLLAMA_MODELS } from '../../constants/ollama.js'
 import fs from 'node:fs/promises'
@@ -18,6 +25,8 @@ import transmit from '@adonisjs/transmit/services/main'
 import Fuse, { IFuseOptions } from 'fuse.js'
 import { BROADCAST_CHANNELS } from '../../constants/broadcast.js'
 import env from '#start/env'
+import { chooseEmbedServer, type EmbedServer, type EmbedServerMode } from '../utils/embed_server.js'
+import { PROBE_TEXT, SAME_OUTPUT, cosine } from '../utils/host_ai.js'
 import { NOMAD_API_DEFAULT_BASE_URL } from '../../constants/misc.js'
 import KVStore from '#models/kv_store'
 import {
@@ -25,6 +34,9 @@ import {
   maxWaitSeconds,
   MAX_WAIT_LIMIT_S,
   waitForGpu,
+  acquireGpuLock,
+  GpuLockTimeoutError,
+  type GpuHold,
   type GpuLockState,
 } from './gpu_lock.js'
 import type { ModelCapabilities } from '../utils/model_capabilities.js'
@@ -49,6 +61,8 @@ function nsToMs(ns: number | undefined): number | undefined {
  */
 export type NomadModelInfo = {
   hasThinking: boolean
+  /** Fraymus Ultimate: /api/show lists the 'tools' capability (the model can call tools). */
+  hasTools?: boolean
   /** Trained context length, e.g. `llama.context_length`. The hard ceiling for num_ctx. */
   contextLength?: number
   /** e.g. "8.0B" — the honest source for model size, vs. guessing from the tag name. */
@@ -121,12 +135,19 @@ export type NomadChatResponse = {
 }
 
 export type NomadChatStreamChunk = {
-  message: { content: string; thinking?: string }
+  // Fraymus Ultimate: tool_calls is present when the model asked for a tool (native transport, tools offered)
+  message: {
+    content: string
+    thinking?: string
+    tool_calls?: Array<{ function: { name: string; arguments?: any } }>
+  }
   done: boolean
   // Present only on the final chunk of a stream.
   usage?: NomadChatUsage
   // Present only on the chunk that ends generation. See NomadChatResponse.
   done_reason?: string
+  // Fraymus Ultimate: the content streamed before this chunk was reasoning (a lone closing think tag)
+  rethink?: boolean
 }
 
 type ChatInput = {
@@ -168,6 +189,8 @@ type ChatInput = {
   // Aborts the upstream request when the client disconnects, so an abandoned generation
   // doesn't keep decoding server-side and block Ollama's single parallel slot (#1065).
   signal?: AbortSignal
+  // Fraymus Ultimate: tool definitions (Ollama native `tools` field). Native transport only.
+  tools?: object[]
 }
 
 /**
@@ -183,8 +206,12 @@ function toNativeMessages(messages: ChatInput['messages']): Array<{
 }> {
   return messages.map((message) => {
     const content = (message as { content?: unknown }).content
+    // Fraymus Ultimate: the agent loop's assistant tool calls and tool results must reach Ollama intact
+    const extra: Record<string, unknown> = {}
+    if (Array.isArray((message as any).tool_calls)) extra.tool_calls = (message as any).tool_calls
+    if (typeof (message as any).tool_name === 'string') extra.tool_name = (message as any).tool_name
     if (!Array.isArray(content)) {
-      return { role: message.role as string, content: (content as string) ?? '' }
+      return { role: message.role as string, content: (content as string) ?? '', ...extra }
     }
 
     const text: string[] = []
@@ -236,17 +263,18 @@ export class OllamaService {
   private initPromise: Promise<void> | null = null
   private isOllamaNative: boolean | null = null
   private nativeProbe: Promise<boolean> | null = null
-  private activeDownloads: Map<string, Promise<{ success: boolean; message: string; retryable?: boolean }>> = new Map()
+  private activeDownloads: Map<
+    string,
+    Promise<{ success: boolean; message: string; retryable?: boolean }>
+  > = new Map()
   // Memoized /api/show result per model name (see getModelInfo). A model's capabilities and
   // trained context length don't change at runtime. Only successful lookups are cached;
   // transient failures are left uncached so they can be retried.
   private modelInfoCache: Map<string, NomadModelInfo> = new Map()
   // Definitive capabilities are stable for a loaded model. Cache unknown results briefly to
   // avoid adding repeated endpoint probes to chat startup while still allowing backend reloads.
-  private modelCapabilityCache: Map<
-    string,
-    { value: ModelCapabilities; expiresAt: number }
-  > = new Map()
+  private modelCapabilityCache: Map<string, { value: ModelCapabilities; expiresAt: number }> =
+    new Map()
 
   constructor() {}
 
@@ -277,6 +305,12 @@ export class OllamaService {
       })()
     }
     return this.initPromise
+  }
+
+  /** Fraymus Ultimate: whether chats go over Ollama's native API (the only transport the agent tools use). */
+  public async isNativeBackend(): Promise<boolean> {
+    await this._ensureDependencies()
+    return this._isNativeBackend()
   }
 
   /**
@@ -358,7 +392,9 @@ export class OllamaService {
     // Deduplicate concurrent downloads of the same model
     const existing = this.activeDownloads.get(model)
     if (existing) {
-      logger.info(`[OllamaService] Download already in progress for "${model}", waiting on existing download.`)
+      logger.info(
+        `[OllamaService] Download already in progress for "${model}", waiting on existing download.`
+      )
       return existing
     }
 
@@ -483,9 +519,8 @@ export class OllamaService {
                   aggTotal += total
                 }
 
-                const percent = aggTotal > 0
-                  ? parseFloat(((aggCompleted / aggTotal) * 100).toFixed(2))
-                  : 0
+                const percent =
+                  aggTotal > 0 ? parseFloat(((aggCompleted / aggTotal) * 100).toFixed(2)) : 0
 
                 // Throttle broadcasts. Always call the progressCallback though — the worker
                 // uses it to update job state in Redis, which should reflect the latest view.
@@ -551,9 +586,7 @@ export class OllamaService {
       }
 
       const errorMessage = error instanceof Error ? error.message : String(error)
-      logger.error(
-        `[OllamaService] Failed to download model "${model}": ${errorMessage}`
-      )
+      logger.error(`[OllamaService] Failed to download model "${model}": ${errorMessage}`)
 
       // Check for version mismatch (Ollama 412 response)
       const isVersionMismatch = errorMessage.includes('newer version of Ollama')
@@ -741,7 +774,9 @@ export class OllamaService {
     }
 
     const params = this._compatParams(chatRequest, false)
-    const response = await this.openai.chat.completions.create(params, { signal: chatRequest.signal })
+    const response = await this.openai.chat.completions.create(params, {
+      signal: chatRequest.signal,
+    })
     const choice = response.choices[0]
 
     // Ollama's OpenAI-compat endpoint (/v1) emits thinking as `reasoning`; its native
@@ -795,6 +830,7 @@ export class OllamaService {
       // model keeps reasoning regardless of the user's ai.autoThinking preference.
       ...(chatRequest.think !== undefined ? { think: chatRequest.think } : {}),
       ...(chatRequest.keepAlive !== undefined ? { keep_alive: chatRequest.keepAlive } : {}),
+      ...(chatRequest.tools?.length ? { tools: chatRequest.tools as any } : {}),
       options: this._nativeOptions(chatRequest),
     })
 
@@ -816,11 +852,15 @@ export class OllamaService {
         for await (const chunk of iterator) {
           const split = splitter.push(chunk.message?.content ?? '')
           const nativeThinking = chunk.message?.thinking ?? ''
+          const toolCalls = (chunk.message as any)?.tool_calls
           yield {
             message: {
               content: split.content,
               thinking: nativeThinking + split.thinking,
+              ...(Array.isArray(toolCalls) && toolCalls.length ? { tool_calls: toolCalls } : {}),
             },
+            // Fraymus Ultimate: the answer streamed so far was reasoning (a lone closing think tag)
+            ...(split.moved !== undefined ? { rethink: true } : {}),
             done: chunk.done === true,
             ...(chunk.done
               ? {
@@ -889,6 +929,7 @@ export class OllamaService {
             content: split.content,
             thinking: nativeThinking + split.thinking,
           },
+          ...(split.moved !== undefined ? { rethink: true } : {}),
           done: finishReason !== null && finishReason !== undefined,
           // OpenAI's finish_reason uses the same 'stop' / 'length' values.
           ...(finishReason ? { done_reason: finishReason } : {}),
@@ -934,6 +975,7 @@ export class OllamaService {
       const data = response.data ?? {}
       const info: NomadModelInfo = {
         hasThinking: Array.isArray(data.capabilities) && data.capabilities.includes('thinking'),
+        hasTools: Array.isArray(data.capabilities) && data.capabilities.includes('tools'),
         contextLength: readContextLength(data.model_info),
         parameterSize: data.details?.parameter_size,
         quantizationLevel: data.details?.quantization_level,
@@ -1036,6 +1078,48 @@ export class OllamaService {
     return { waitedS, state: result.state }
   }
 
+  /**
+   * Fraymus Ultimate (agent tools, stage 3): hold the shared GPU lock for one NOMAD GPU job (a chat turn, a ComfyUI
+   * image, a vision call). Waits up to `ai.gpuLockMaxWait` s while another program holds it, then throws
+   * GpuBusyError. No path configured, or a lock folder NOMAD cannot write: the job runs unlocked, as before.
+   */
+  public async holdGpu(
+    holder: string,
+    opts: {
+      maxWaitS?: number
+      signal?: AbortSignal
+      onWait?: (state: GpuLockState, waitedS: number) => void
+    } = {}
+  ): Promise<GpuHold> {
+    const lockSetting = (await KVStore.getValue('ai.gpuLockPath')) as string | null
+    const lockPath = lockSetting?.trim()
+    if (!lockPath) return { held: false, waitedMs: 0, release: async () => {} }
+    const maxWaitS = opts.maxWaitS ?? maxWaitSeconds(await KVStore.getValue('ai.gpuLockMaxWait'))
+    try {
+      const hold = await acquireGpuLock(lockPath, {
+        holder,
+        maxWaitMs: maxWaitS * 1000,
+        signal: opts.signal,
+        onWait: opts.onWait,
+        onUnwritable: (error) =>
+          logger.warn(
+            `[OllamaService] GPU lock ${lockPath} cannot be taken, running unlocked: ${error}`
+          ),
+      })
+      if (hold.waitedMs >= 1000) {
+        logger.info(
+          `[OllamaService] Waited ${Math.round(hold.waitedMs / 1000)} s for the GPU lock (${holder})`
+        )
+      }
+      return hold
+    } catch (error) {
+      if (error instanceof GpuLockTimeoutError) {
+        throw new GpuBusyError(error.message, error.state, error.waitedS)
+      }
+      throw error
+    }
+  }
+
   public async deleteModel(modelName: string): Promise<{ success: boolean; message: string }> {
     await this._ensureDependencies()
     if (!this.baseUrl) {
@@ -1064,7 +1148,10 @@ export class OllamaService {
       logger.error(
         `[OllamaService] Failed to delete model "${modelName}": ${error instanceof Error ? error.message : error}`
       )
-      return { success: false, message: 'Failed to delete model. This may not be an Ollama backend.' }
+      return {
+        success: false,
+        message: 'Failed to delete model. This may not be an Ollama backend.',
+      }
     }
   }
 
@@ -1102,12 +1189,94 @@ export class OllamaService {
     const anyErr = err as any
     const data = anyErr?.response?.data
     if (data) parts.push(typeof data === 'string' ? data : JSON.stringify(data))
-    if (anyErr?.error) parts.push(typeof anyErr.error === 'string' ? anyErr.error : JSON.stringify(anyErr.error))
+    if (anyErr?.error)
+      parts.push(typeof anyErr.error === 'string' ? anyErr.error : JSON.stringify(anyErr.error))
     const haystack = parts.join(' ').toLowerCase()
     return (
       (haystack.includes('context length') && haystack.includes('exceed')) ||
       haystack.includes('input length exceeds')
     )
+  }
+
+  /**
+   * Fraymus Ultimate: where embeddings go (see app/utils/embed_server.ts). Re-read every minute; the comparison of
+   * the two servers' vectors runs once per remote URL for the life of the process (it loads the embedder on the
+   * remote server once).
+   */
+  private static embedRoute: { server: EmbedServer; at: number } | null = null
+  private static embedSameOutput = new Map<string, boolean | null>()
+  private static readonly EMBED_ROUTE_TTL_MS = 60_000
+
+  /** Forget the chosen embedding server (after a failure, or when settings change). */
+  static resetEmbedRoute() {
+    OllamaService.embedRoute = null
+  }
+
+  async embedServer(model = EMBEDDING_MODEL_NAME): Promise<EmbedServer> {
+    const cached = OllamaService.embedRoute
+    if (cached && Date.now() - cached.at < OllamaService.EMBED_ROUTE_TTL_MS) return cached.server
+    const rawMode = String((await KVStore.getValue('ai.embedServer')) ?? 'auto')
+    const mode: EmbedServerMode = rawMode === 'chat' || rawMode === 'own' ? rawMode : 'auto'
+    const remote =
+      ((await KVStore.getValue('ai.remoteOllamaUrl')) as string | null)
+        ?.trim()
+        .replace(/\/+$/, '') || null
+    let ownUrl: string | null = null
+    let ownHasModel = false
+    let sameOutput: boolean | null = null
+    if (remote && mode !== 'chat') {
+      const { HostAiService } = await import('./host_ai_service.js')
+      const host = new HostAiService()
+      for (const url of await host.ownOllamaUrls()) {
+        try {
+          const res = await axios.get(`${url}/api/tags`, { timeout: 3000 })
+          ownUrl = url
+          ownHasModel = (res.data?.models ?? []).some((m: { name?: string }) => m.name === model)
+          break
+        } catch {
+          // not reachable on this port; try the next
+        }
+      }
+      if (ownUrl && ownHasModel) {
+        const key = `${remote}|${ownUrl}|${model}`
+        if (
+          !OllamaService.embedSameOutput.has(key) ||
+          OllamaService.embedSameOutput.get(key) === null
+        ) {
+          const [a, b] = await Promise.all([
+            host.embed(ownUrl, PROBE_TEXT, model),
+            host.embed(remote, PROBE_TEXT, model),
+          ])
+          OllamaService.embedSameOutput.set(key, a && b ? cosine(a, b) >= SAME_OUTPUT : null)
+        }
+        sameOutput = OllamaService.embedSameOutput.get(key) ?? null
+      }
+    }
+    const server = chooseEmbedServer({ mode, remoteUrl: remote, ownUrl, ownHasModel, sameOutput })
+    if (cached?.server.where !== server.where) {
+      logger.info(
+        `[OllamaService] embeddings on ${server.where === 'own' ? `${server.url} (CPU)` : 'the chat server'}: ${server.reason}`
+      )
+    }
+    OllamaService.embedRoute = { server, at: Date.now() }
+    return server
+  }
+
+  /** Embeddings on NOMAD's own AI container, CPU only (num_gpu 0): no graphics-card wait, nothing loaded there. */
+  private async _embedOnOwn(
+    url: string,
+    model: string,
+    input: string[]
+  ): Promise<{ embeddings: number[][] }> {
+    const response = await axios.post(
+      `${url}/api/embed`,
+      { model, input, truncate: true, options: { num_ctx: 8192, num_gpu: 0 } },
+      { timeout: 60000 }
+    )
+    if (!Array.isArray(response.data?.embeddings)) {
+      throw new Error('Invalid /api/embed response — missing embeddings array')
+    }
+    return { embeddings: response.data.embeddings }
   }
 
   /**
@@ -1120,6 +1289,23 @@ export class OllamaService {
    */
   public async embed(model: string, input: string[]): Promise<{ embeddings: number[][] }> {
     await this._ensureDependencies()
+    // Fraymus Ultimate: NOMAD's own container on the CPU when it gives the same vectors (see embedServer). A failure
+    // there falls back to the chat server below, so search never depends on the own container.
+    const route = await this.embedServer(model).catch(() => null)
+    if (route?.where === 'own' && route.url) {
+      try {
+        return await this._embedOnOwn(
+          route.url,
+          model,
+          input.map((x) => x.slice(0, OllamaService.EMBED_MAX_INPUT_CHARS))
+        )
+      } catch (err) {
+        logger.warn(
+          `[OllamaService] embeddings on NOMAD's own container failed, using the chat server: ${err instanceof Error ? err.message : err}`
+        )
+        OllamaService.resetEmbedRoute()
+      }
+    }
     // Indexing runs in the background, so it may wait as long as a lock can live; a chat's query
     // embedding has already waited in the controller and finds the card free here.
     await this.awaitGpu({ maxWaitS: MAX_WAIT_LIMIT_S })
@@ -1127,7 +1313,8 @@ export class OllamaService {
       throw new Error('AI service is not initialized.')
     }
 
-    const cap = (arr: string[], max: number) => arr.map((s) => (s.length > max ? s.slice(0, max) : s))
+    const cap = (arr: string[], max: number) =>
+      arr.map((s) => (s.length > max ? s.slice(0, max) : s))
 
     // Generous pre-cap (#881): fine for the native path (num_ctx=8192) but can still exceed a
     // 2048-context fallback on dense content. The context-length retry below is the hard backstop.
@@ -1142,7 +1329,10 @@ export class OllamaService {
       // Retry once, truncated hard enough to fit a 2048-token context at any density, so the
       // chunk is embedded (truncated) instead of dropped and the job doesn't storm.
       const hardCapped = cap(input, OllamaService.EMBED_CONTEXT_SAFE_CHARS)
-      const reduced = hardCapped.reduce((n, s, i) => (s.length < safeInput[i].length ? n + 1 : n), 0)
+      const reduced = hardCapped.reduce(
+        (n, s, i) => (s.length < safeInput[i].length ? n + 1 : n),
+        0
+      )
       logger.warn(
         '[OllamaService] embed: context-length overflow; retrying %d/%d inputs hard-capped at %d chars',
         reduced,
@@ -1173,7 +1363,10 @@ export class OllamaService {
    * exactly when it matters most. The probe memoizes for the process lifetime, so this costs
    * one request overall, not one per batch.
    */
-  private async _embedWithFallback(model: string, input: string[]): Promise<{ embeddings: number[][] }> {
+  private async _embedWithFallback(
+    model: string,
+    input: string[]
+  ): Promise<{ embeddings: number[][] }> {
     if (await this._isNativeBackend()) {
       try {
         // Pass num_ctx explicitly so we don't depend on the embedding model's modelfile defaults.
@@ -1248,9 +1441,7 @@ export class OllamaService {
       const models: Array<{ name?: string; size_vram?: number }> = response.data?.models ?? []
       // Match any loaded model whose name signals it's an embedding model.
       // nomic-embed-text, mxbai-embed-large, snowflake-arctic-embed, etc. all follow this convention.
-      return models.some(
-        (m) => m.name?.toLowerCase().includes('embed') && (m.size_vram ?? 0) > 0
-      )
+      return models.some((m) => m.name?.toLowerCase().includes('embed') && (m.size_vram ?? 0) > 0)
     } catch (err: any) {
       // /api/ps unreachable (Ollama down, non-native backend, etc.) — fail closed: assume CPU,
       // which means we'll pace. Better to over-pace than risk box-killing CPU saturation.
@@ -1283,6 +1474,25 @@ export class OllamaService {
    * on the same model is never interrupted. See the design doc for the race
    * analysis behind this.
    */
+  /**
+   * Fraymus Ultimate (stage 3): unload one model NOMAD itself is using (keep_alive 0), so a GPU job such as a
+   * ComfyUI image gets the card. Only called while NOMAD holds the shared GPU lock. Never throws.
+   */
+  public async unloadModel(model: string): Promise<boolean> {
+    try {
+      await this._ensureDependencies()
+      if (!this.baseUrl || !(await this._isNativeBackend())) return false
+      await axios.post(
+        `${this.baseUrl}/api/generate`,
+        { model, keep_alive: 0 },
+        { timeout: 30_000 }
+      )
+      return true
+    } catch {
+      return false
+    }
+  }
+
   public async unloadAllChatModelsExcept(targetModel: string | null): Promise<string[]> {
     await this._ensureDependencies()
     if (!this.baseUrl) return []

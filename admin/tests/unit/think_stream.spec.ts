@@ -152,3 +152,57 @@ test('normalizeNonStreamed: tolerates a missing content field', () => {
     thinking: '',
   })
 })
+
+// Fraymus Ultimate: a reply that starts mid-thought (the template opened the think block in the prompt)
+function streamMoving(chunks: string[]) {
+  const splitter = new ThinkTagSplitter()
+  let content = ''
+  let thinking = ''
+  let movedOnce = 0
+  for (const chunk of chunks) {
+    const out = splitter.push(chunk)
+    if (out.moved !== undefined) {
+      // what a consumer does: the answer shown so far becomes thinking
+      thinking += content
+      content = ''
+      movedOnce++
+    }
+    content += out.content
+    thinking += out.thinking
+  }
+  const tail = splitter.flush()
+  return { content: content + tail.content, thinking: thinking + tail.thinking, movedOnce }
+}
+
+test('live: reasoning that arrives with only a closing tag is moved to the thinking channel', () => {
+  const r = streamMoving([
+    'Okay, the user asked "what are you skills?". ',
+    'Let me think about how to respond. </think>\n\nMy Core Skills: ',
+    'offline books and maps.',
+  ])
+  assert.equal(r.movedOnce, 1)
+  assert.equal(
+    r.thinking,
+    'Okay, the user asked "what are you skills?". Let me think about how to respond. '
+  )
+  assert.equal(r.content, '\n\nMy Core Skills: offline books and maps.')
+})
+
+test('a lone closing tag split across chunks is still recognised; nothing half-tagged is shown', () => {
+  const splitter = new ThinkTagSplitter()
+  assert.deepEqual(splitter.push('reasoning</thi'), { content: 'reasoning', thinking: '' })
+  const out = splitter.push('nk>answer')
+  assert.equal(out.moved, 'reasoning')
+  assert.equal(out.content, 'answer')
+  assert.equal(splitThinkTags('thoughts</think>answer').thinking, 'thoughts')
+  assert.equal(splitThinkTags('thoughts</think>answer').content, 'answer')
+})
+
+test('an ordinary answer streams at once, and a later closing tag after a real pair changes nothing', () => {
+  const splitter = new ThinkTagSplitter()
+  assert.deepEqual(splitter.push('Hello there, '), { content: 'Hello there, ', thinking: '' })
+  assert.deepEqual(stream(['<think>a</think>b ', 'c </think> d']), {
+    content: 'b c </think> d',
+    thinking: 'a',
+  })
+})

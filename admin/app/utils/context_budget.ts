@@ -176,9 +176,7 @@ export function planPrompt(inputs: BudgetInputs): BudgetResult {
   const placement = inputs.ragPlacement ?? 'tail'
   const contextWindow = inputs.contextWindow
 
-  const responseReserve =
-    inputs.responseReserve ??
-    Math.max(256, Math.min(MAX_RESPONSE_RESERVE, Math.floor(contextWindow * RESPONSE_RESERVE_FRACTION)))
+  const responseReserve = inputs.responseReserve ?? defaultResponseReserve(contextWindow)
   const promptBudget = Math.max(0, contextWindow - responseReserve)
 
   const cost = (messages: BudgetMessage[]) => estimateMessagesTokens(messages, ratio)
@@ -318,4 +316,9 @@ export function planPrompt(inputs: BudgetInputs): BudgetResult {
       numPredict,
     },
   }
+}
+
+/** The room kept for the answer in a window of this size. Fraymus Ultimate: shared with the agent tools' budget. */
+export function defaultResponseReserve(contextWindow: number): number {
+  return Math.max(256, Math.min(MAX_RESPONSE_RESERVE, Math.floor(contextWindow * RESPONSE_RESERVE_FRACTION)))
 }

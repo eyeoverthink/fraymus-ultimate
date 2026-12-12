@@ -261,3 +261,287 @@ here, and each changed place in the code carries a comment starting with `Outpos
   `admin/inertia/pages/settings/maps.tsx`, `admin/inertia/lib/api.ts`, `admin/package.json`.
 - **Tests:** `admin/tests/unit/terrain_tiles.spec.ts` (tile maths, zoom under a budget, PMTiles header bounds,
   terrarium decoding, the PNG check, where the hillshade goes in the style).
+
+## 15. Agent tools, stage 1: web search and sandboxed Python in chat
+- **Why:** the assistant only generated text, so it told people it had no real-time data and guessed at sums. The
+  plan (Vaughn's NOMAD.md draft) is a tool-using assistant; this stage wires the first two tools and nothing else.
+- **Change:**
+  - **Tool loop** (`agent_loop.ts`): with a model whose `/api/show` lists the `tools` capability, on native Ollama,
+    chat offers tools through Ollama's `tools` field and runs model → tool calls → results fed back → model again,
+    at most 6 rounds with tools, then once more without tools so it always ends with an answer. Unknown tools,
+    tools that throw and slow tools never crash the chat; results are cut to 4,000 characters. New setting
+    `ai.agentTools` (unset = on) switches it off.
+  - **`web_search(query)`** queries a self-hosted SearXNG (`fraymus_searxng`, JSON output, no host port, only the
+    NOMAD Docker network reaches it) and returns the top 5 titles, URLs and snippets. With no internet SearXNG's
+    engines all fail and the model is told "offline"; SearXNG down is "unavailable". Neither throws.
+  - **`execute_python(code)`** runs each call in a fresh `python:3-slim` container: no network, read-only root,
+    64 MB tmpfs `/work`, 256 MB memory, 1 CPU, 64 processes, all capabilities dropped, `no-new-privileges`, user
+    `nobody`, killed after 20 s, always removed. There is no plain-subprocess fallback on purpose: the admin
+    container holds the Docker socket, so unsandboxed Python there could take over the host.
+  - **Prompt:** a system note adapted from the NOMAD.md draft ("act, don't apologize", "verify before reporting",
+    "zero fluff") that lists only the two working tools, names the rest as not built yet, and forbids claiming a
+    tool use with no tool result. The self-description stops saying "cannot browse the internet" when web search
+    is on.
+  - **UI:** each tool call and result appears as a line in the reasoning panel, never in the saved answer.
+- **Measured (fraymus-home, 2026-12-08, qwen3:30b-a3b, thinking off):**
+  - "What is today's top news headline?" → 1 `web_search` call ("top news headlines today 2026-12-08"), 5
+    results, answer cited the result it used; 1 min 46 s end to end.
+  - "What is the 50th Fibonacci number?" → 1 `execute_python` call, exit 0, stdout `12586269025`, answer
+    12,586,269,025; 3 min 6 s, most of it the model writing ~2,800 tokens of reasoning before calling the tool.
+  - Sandbox, real Docker: no network (urlopen fails), `/etc` read-only, `/work` writable, uid/gid 65534, an
+    infinite loop killed at the timeout, 600 MB allocation killed (exit 137), no sandbox containers left behind.
+  - Offline: a SearXNG on an internal Docker network with no internet gives `offline`; a missing SearXNG gives
+    `unavailable`; neither breaks the chat.
+- **Unit tests:** 756 run, 743 pass, 13 fail; the same 13 fail on the previous image (they need a booted app or a
+  host path) and none of them is new.
+- **Install:** `install/searxng/setup_searxng.sh` (writes settings.yml with a locally generated secret_key, never
+  printed or committed), `compose.agent-tools.yml` (admin image + the SearXNG service).
+- **Files:** `admin/app/utils/agent_tools/{agent_loop,web_search,python_sandbox,registry}.ts` (new),
+  `admin/app/controllers/ollama_controller.ts`, `admin/app/services/ollama_service.ts`,
+  `admin/app/utils/self_description.ts`, `admin/app/services/self_description_service.ts`,
+  `admin/inertia/lib/api.ts`, `admin/types/kv_store.ts`, `admin/constants/kv_store.ts`.
+- **Tests:** `admin/tests/unit/agent_loop.spec.ts`, `web_search_tool.spec.ts`, `python_sandbox.spec.ts`,
+  `agent_prompt.spec.ts`, and a case in `self_description.spec.ts`.
+
+## 16. Agent tools, stage 2: browse_url, query_knowledge_base, context budget, settings toggle
+
+Builds on section 15. All four tools the prompt lists now work; nothing else is claimed.
+
+- **browse_url(url)** — `install/browse/` is a small stdlib-HTTP Python service (`fraymus_browse`, image
+  `fraymus-browse:stage2`, built locally from `python:3.12-slim`; trafilatura for extraction, readability +
+  markdownify as fallback; no browser engine). It returns the page title, the final URL and clean Markdown (capped
+  at 12,000 characters; 3 MB download cap; 15 s total deadline; at most 5 redirects).
+  SSRF guard: http/https only, no user:pass in URLs; every address a host resolves to must be public (`is_global`,
+  plus 0/8, 100.64/10, 169.254/16, 192.0.0/24, 198.18/15, NAT64, multicast and IPv4-mapped forms are refused); the
+  connection goes to the checked address (no second DNS lookup to race), and every redirect is checked again.
+  Docker service names resolve to private addresses and are therefore refused. When DNS or connect fails and two
+  well-known hosts are unreachable too, it answers `offline`. URLs are not logged. Runs as nobody, read-only root,
+  all capabilities dropped, no host port. Tests: `install/browse/tests/test_app.py` (stdlib unittest).
+  Client: `app/utils/agent_tools/browse_url.ts` (`BROWSE_URL`, default `http://fraymus_browse:8080`).
+- **query_knowledge_base(query)** — `app/utils/agent_tools/knowledge_base.ts` runs the knowledge-base hybrid search
+  (only when `rag.enabled`) and the offline library page lookup (only when `library.groundAnswers`) in parallel, each
+  with its own time limit, and returns up to 5 passages with their sources. Passages it returns are added to the
+  answer's Sources list. With `ai.agentTools` on, nothing is retrieved up front any more (`skipRetrieval`, no library
+  fallback) — the model calls the tool when it wants. With it off, the old automatic injection is unchanged. Place
+  lookup still runs up front either way.
+- **web_search** — 6 results, 500-character snippets, duplicate and non-web URLs dropped, an `engines` count for
+  results several engines agree on, optional `category` (general/news/it/science) and `time_range`
+  (day/week/month/year), and a note telling the model to open the best result with browse_url.
+- **Context budget** — `app/utils/agent_tools/context_budget.ts`. Before every model call after the first, the whole
+  conversation (system prompts and tool results included) is estimated against `num_ctx − response reserve`; the
+  oldest tool results are replaced by a short stub first, then the newest is cut. The reasoning panel shows an ℹ️
+  line when that happens. Later rounds get a generation cap from what is actually left in the window.
+- **Prompt / self-description** list web_search, browse_url, query_knowledge_base and execute_python as working, and
+  clicking/filling pages, images, speech, shell, MCP and hardware as not built yet.
+- **Settings → Models**: "Let the assistant use tools" switch (`ai.agentTools`, default on).
+- `compose.agent-tools.yml` gains the `browse` service and `BROWSE_URL`; the admin image tag is
+  `fraymus-ultimate:agent-tools-stage2`.
+- Note: `ollama_controller.ts` was run through the repo's Prettier config, so its diff includes some line re-wrapping.
+
+### Stage 2 measured on fraymus-home (2026-12-08, qwen3:30b-a3b via the host's Ollama, think off)
+
+- Images: `fraymus-browse:stage2` 225 MB; `fraymus-ultimate:agent-tools-stage2` 2.81 GB.
+- Tests: browse service 15/15 (in the image); admin unit suite 773 tests, 760 pass, 13 fail — the same 13 that fail
+  on the stage-1 base (11 files that need a booted app and database, 2 `evaluateBindMounts` path tests).
+- Page reader, direct: news.ycombinator.com 1.5 s (title, final URL, 3,905 chars); example.com 0.2 s; a Wikipedia
+  article 0.9 s (capped at 12,000 chars). Refused: `nomad_mysql`, `nomad_admin`, `fraymus_searxng`, 169.254.169.254,
+  localhost, 127.0.0.1, [::1], 0.0.0.0, `file://`, user:pass URLs. No URLs in its log.
+- Chat "search, then open HN and summarize the top story": web_search → browse_url → correct top story with points
+  and comments, 119 s.
+- Chat "look it up in the offline library": first run made two query_knowledge_base calls and was cut off at 425
+  tokens (`done_reason=length`) — fixed by budgeting with the calibrated token ratio; rerun: one call, complete
+  answer with the library page as its source, 83 s. The library lookup picked "Mount Everest in 2013" rather than the
+  main article (existing library search behavior).
+- Offline chat (SearXNG and the page reader moved onto an internal Docker network): browse_url → `offline`; the
+  answer said the machine has no internet connection and invented nothing, 39 s.
+- Limitation: NOMAD sizes qwen3:30b-a3b's window at 4,096 tokens on this machine (the KV-memory check finds no room
+  next to the 17 GB weights on a 12 GB card). The system prompts take most of that, so tool results are trimmed
+  often. A larger window needs a decision about GPU memory on a shared card and is not changed here.
+
+## 17. Agent tools, stage 3: images, speech, vision, the shared GPU lock, 16K for qwen3:14b
+
+**New tools** (offered only when their service is configured and answering; the prompt lists exactly the tools this
+chat has and names the rest as not available):
+
+- `generate_image(prompt, negative_prompt?, width?, height?)`: Stable Diffusion XL base 1.0 through this machine's
+  ComfyUI HTTP API (`COMFY_URL`). NOMAD waits for ComfyUI's own queue to empty (else "GPU busy"), unloads its chat model
+  from Ollama, queues an SDXL workflow that ends in `PreviewImage` (ComfyUI's temp folder, not its output folder), copies
+  the PNG into NOMAD storage (`/app/storage/agent-media`, served at `/api/agent-media/<name>`) and asks ComfyUI to free
+  VRAM afterwards. The image appears in the chat under the answer and is saved with it.
+- `synthesize_audio(text)`: Kokoro (af_heart) with Piper as fallback, in the new `fraymus_voice` container. A player
+  appears under the answer.
+- `analyze_image(image, question?)`: lets a model without vision ask the vision model (`AGENT_VISION_MODEL`, default
+  `qwen3-vl:8b`) about an attached image (`upload:1`, …) or a generated one. With a vision model selected, attached
+  images go straight to it as Ollama's `images` array (as before).
+
+**Chat page.** Every finished answer has a 🔊 Speak button; a "Speak replies" switch reads each new answer aloud. A
+microphone button transcribes speech with faster-whisper small.en and puts the text in the prompt box (live recording
+needs https or localhost; on a plain-http address it opens an audio file picker / recorder instead). Short notes under
+the box say when the chosen model has a small window, cannot use tools (it then chats without the agent loop), or has
+its images looked at by the vision model. Also fixed: `ChatInterface` called `addNotification` without defining it.
+
+**Shared GPU lock.** NOMAD now takes `ai.gpuLockPath` (fraymus-video-studio's protocol: exclusive create, pid on line
+1, holder on line 2, renewed every minute) for each chat turn on the shared card; tools in that turn run inside the
+same hold. If the studio holds it NOMAD waits up to `ai.gpuLockMaxWait` and then answers "GPU busy". NOMAD never
+removes another program's lock, not even a stale one, and only removes its own after checking line 2 is its token. If
+the lock folder is not writable it runs unlocked and logs why. Not locked: chat titles and embeddings outside a turn.
+
+**Context window.** `NOMAD_CONTEXT_OVERRIDES` (`model=tokens,…`) sets a measured window per model. On the RTX 5070
+(12 GB, flash attention, q8_0 KV) qwen3:14b stays 100% on the GPU at 16384 tokens (about 10.4 GB used) and spills to
+the CPU from 20480, so the overlay sets `qwen3:14b=16384`.
+
+**"Continue" returned HTTP 422.** When an answer was cut off while thinking, its saved text was empty; the body parser
+turns `""` into `null`, and the validator rejected the assistant turn ("content must be defined"). The validator now
+accepts `null` content and treats it as `""` (`tests/unit/chat_validator_continue.spec.ts`).
+
+**Containers** (compose.agent-tools.yml): `fraymus_voice` (built from `install/voice`, CPU only, model folders mounted
+read-only, read-only root, no ports) and `fraymus_comfy_relay` (`install/comfy-relay`). WSL2 in NAT mode cannot reach
+Windows loopback and the firewall blocks WSL → host, so the relay is a reverse tunnel: `windows_agent.py` runs on
+Windows, dials out to `127.0.0.1:18188` (the relay's back port, published on WSL loopback only and forwarded to Windows
+loopback by WSL), authenticates with a shared token, and pipes each request to ComfyUI on `127.0.0.1:8188`. The admin
+reaches ComfyUI as `http://fraymus_comfy_relay:8188` on the Docker network. Nothing listens on the LAN.
+
+## 18. Agent tools, stage 4: MCP client, sandboxed run_shell, hardware_bridge
+
+**MCP client.** Servers are read from NOMAD's own file, `/app/storage/mcp/servers.json` (`MCP_CONFIG`; example in
+`install/mcp/servers.example.json`), never from another program's MCP settings. Streamable HTTP only: a stdio server
+would run inside the admin container, which holds the Docker socket, so stdio entries are refused with a reason. Each
+server needs an `allow` list; only those tools are offered, named `mcp__<server>__<tool>`. Discovery is cached (60 s,
+15 s after a failure). A server that is down is named in the prompt as not answering and offers no tools; a call that
+fails returns "unavailable" and tells the model not to guess. `GET /api/agent/status` shows every server, why one is
+unavailable, and a read-only Fraymus-Mender probe (`MENDER_URL`, `available:false` when unset or not running).
+
+**run_shell** (off by default: Settings → Models → "Let the assistant run shell commands"). Each command runs in a
+fresh container from `RUN_SHELL_IMAGE` (a local image, never pulled): no network, read-only root, `/work` scratch
+tmpfs, 256 MB, 1 CPU, 64 processes, 32 MB file size, 30 s, all capabilities dropped, user nobody; output capped
+(8 KB / 3 KB). Never in nomad_admin, never on the host. Every command is appended to
+`storage/agent-shell/receipts.jsonl` with sha256 of command, stdout and stderr, chained by each receipt's own sha256;
+`GET /api/agent/shell-receipts` verifies the chain.
+
+**hardware_bridge** (`HARDWARE_BRIDGE=1`): `detect` does a real MQTT CONNECT/CONNACK against `MQTT_URL` and lists
+`/dev/ttyUSB*`, `/dev/ttyACM*` (plus `SERIAL_DEVICES`); `mqtt_subscribe` listens up to 10 s; `mqtt_publish` only under
+`MQTT_PUBLISH_PREFIXES` (default `nomad/`). Minimal MQTT 3.1.1 client, no new dependency. An optional Mosquitto
+broker (`--profile hardware`, Docker network only, no published port) is in the overlay and is not started by default.
+
+## 19. Duet (stage 5): a proactive thread, watchers, background jobs, approval gate
+
+**Off by default** (`duet.enabled`). Page `/duet`; a "Duet" badge with the unread count shows on every page once it is
+on (browser notifications when the browser allows them and a NOMAD tab is open). Everything runs on the local models;
+web search is offered to Duet only when `duet.allowWeb` is on and the machine is online.
+
+**Thread.** One ongoing conversation, separate from chats, kept in `/app/storage/duet/` (thread.jsonl, jobs.json,
+approvals.json, state.json; atomic writes). NOMAD posts into it first: watcher alerts, job progress, approval cards.
+Replies and voice (mic → Whisper, speak → Kokoro, from stage 3) on the page.
+
+**Watchers** (`duet.watch.kb|ollama|containers|searxng|mcp|mqtt`, each off until turned on; `duet.intervalMin`,
+default 5): knowledge-base upload folder (listed, never changed), Ollama models / reachability / a stale GPU lock,
+`nomad_*`/`fraymus_*` container state and health, saved SearXNG queries (`duet.savedQueries`, online + allowWeb only),
+MCP tools marked `"readOnly"` in servers.json, MQTT topics under `nomad/`. A watcher stores a snapshot; no change
+means no model call and no post. A change goes to the local model (under the GPU lock) which answers
+`{"notify":bool,"message":...}`; `duet.maxPostsPerHour` (default 6) and `duet.quietHours` ("22:00-07:00"; the change
+is kept and reported after) apply. The first run is a silent baseline. "Check now" per watcher on the page.
+
+**Background jobs.** Every thread message becomes a job run by the same agent loop as chat, one at a time; "run as a
+background job" posts each tool step. The GPU lock is held only while a model call streams, never while waiting for an
+approval. After each tool round the job's messages are checkpointed; after a restart running jobs continue from the
+last checkpoint ("resuming from step N").
+
+**Approval gate** (Duet only; normal chat is unchanged). High-stakes calls pause with an Approve / Deny card: run_shell,
+hardware_bridge mqtt_publish, MCP tools not listed in `readOnly`, anything named delete/remove/write/send/post/upload
+and unknown tools. Unanswered cards expire as denied (`duet.approvalTimeoutS`, default 600 s); cards open at a restart
+expire. Deciding needs a per-card nonce that only the page receives (never in thread text or the model's context);
+Duet has no tool that can reach the decide endpoint. Every decision (approved / denied / expired) is a sha256 receipt
+in the run_shell chain (`/app/storage/agent-shell/receipts.jsonl`, `GET /api/agent/shell-receipts` verifies it).
+
+**Phone notifications, opt-in.** `docker compose … --profile notify up -d ntfy` (binwiederhier/ntfy v2.38.4, loopback
+port 18090 only, in-memory) and set `duet.ntfyTopic`. For a phone, publish it on your tailnet yourself
+(`tailscale serve`); NOMAD does not.
+
+API: `GET /api/duet/summary|messages|watchers`, `POST /api/duet/messages {text, task}`, `POST /api/duet/read`,
+`POST /api/duet/approvals/:id {decision, nonce}`, `POST /api/duet/jobs/:id/cancel`, `POST /api/duet/watchers/run?name=`.
+
+## 20. Fraymus Supply, the Fraymus Suite row, and the Fraymus Core branding pass
+
+**fraymus-supply/** (new): Gitea, Code-Server, Uptime Kuma, FileBrowser and Excalidraw as one compose stack on its own
+`fraymus-supply` bridge (ports 3000/2222, 8443, 3001, 8086, 8087). Secrets only from a gitignored mode-600 `.env`
+(`CODE_SERVER_PASSWORD` is required; `prep.sh` generates one without printing it); `data/` and `workspace/` are
+gitignored. Uptime Kuma's Docker socket is opt-in (`compose.docker-socket.yml`). `isolate.sh` adds a DOCKER-USER drop
+from the fraymus_agent sandbox subnet to the fraymus-supply subnet (covers published ports too).
+
+**Supply Depot / Command Center:** `constants/fraymus_suite.ts` registers the five tools (compose-managed, so not in
+the services table, which would give the same containers two owners) plus FRAYMUS Mirror and Maestro. A "Fraymus
+Supply" section in Supply Depot and a "Fraymus Suite" top row on the Command Center show them with live status from
+`GET /api/fraymus-suite/status` (read-only container listing by name) and links built from the current hostname.
+
+**Branding:** user-visible "NOMAD" referring to this system now reads "Fraymus Core"; the page title is Fraymus
+Ultimate. Kept on purpose: Project NOMAD attribution (legal, support, footer, sidebar), `NOMAD.md` (a file on disk),
+the NOMAD Score / community leaderboard (upstream's metric), and every internal identifier (container, database,
+volume and env names such as `nomad_admin`, `NOMAD_STORAGE_PATH`). Theme tokens `--fraymus-*` (bg, surface,
+surface-2, border, text, muted, accent, accent-strong, ok, warn) in `inertia/css/app.css` with light and dark values.
+
+## 21. Phase 1 Core Agency Spine (fraymus-spine), MCP Server Bridge, Phase 2/3 templates
+
+**fraymus-spine/** (new): LiteLLM Proxy (`fraymus-litellm`, :4000), PostgreSQL 16 + pgvector (`fraymus-pgvector`,
+127.0.0.1:5433), Crawl4AI (`fraymus-crawl4ai`, 127.0.0.1:11235) and Browserless Chromium (`fraymus-browserless`, :3002)
+on their own `fraymus-spine` bridge, all with healthchecks. `litellm_config.yaml`: `fraymus-local` (host Ollama via
+`host.docker.internal`, `OLLAMA_API_BASE`) -> `fraymus-gemini` (only with `GEMINI_API_KEY`, rpm 10) -> `fraymus-offline`
+(a real HTTP error, never a fake answer); global spend guard `LITELLM_MAX_BUDGET_USD` / 30d with spend logs in a
+`litellm` database; `x-litellm-model-*` attribution headers. `init-pgvector.sql`: `vector` extension,
+`provenance_ledger`, `ouroboros_runs`, `rag_chunks` (`vector(768)`, HNSW). `prep.sh` writes a mode-600 `.env` with
+generated `LITELLM_MASTER_KEY`, `POSTGRES_PASSWORD`, `BROWSERLESS_TOKEN`, `CRAWL4AI_API_TOKEN` (never printed) and
+finds the local Ollama port. `isolate.sh` drops fraymus_agent -> fraymus-spine in DOCKER-USER (fraymus-home runs it
+from fraymus-agent-net.sh). No /etc/timezone mounts; `TZ`, `SPINE_HOST`, `SPINE_BIND`, `SPINE_PRIVATE_BIND` from `.env`.
+
+**MCP Server Bridge:** `app/utils/fraymus_mirror/mcp_bridge.ts`, a dependency-free JSON-RPC 2.0 MCP server
+(`initialize`, `ping`, `tools/list`, `tools/call`, batches) exposing the mirror's 17 skills in 12 namespaces as
+`<namespace>__<name>` tools. Every call goes through the ToolDispatcher, so the signed PermissionGrant is enforced
+(no grant / forged grant / missing scope = BLOCKED, receipted); the bridge never mints a grant. HTTP:
+`POST /api/mirror/mcp` (grant in `params._meta["fraymus/grant"]` or the `x-fraymus-grant` header). stdio:
+`tools/fraymus-mcp.mjs` (relay; grant from `FRAYMUS_MCP_GRANT_FILE`). `fraymus start` agent configs now include the
+MCP connection snippet. Tests: `tests/unit/mcp_bridge.spec.ts`.
+
+**Fraymus Suite:** `FRAYMUS_SPINE_APPS` + `containerHealth()` in `constants/fraymus_suite.ts`; `GET
+/api/fraymus-suite/status` adds a `spine` section (state, Docker health, networks, healthy/total); Supply Depot shows a
+"Fraymus Spine" section (status only, API services have no links). `fraymus-supply/docker-compose.yml` is now tracked
+(the root .gitignore had hidden it).
+
+**fraymus-media/** and **fraymus-train/** (templates, not started): ComfyUI (gpu profile), Speaches faster-whisper +
+Kokoro (audio), Blender bpy + FFmpeg worker (worker); Unsloth CUDA (train) and opt-in cloudflared (tunnel).
+
+## 22. Phase 2 (fraymus-media) and Phase 3 (fraymus-train) brought up live
+
+**fraymus-media/**: ComfyUI (`yanwk/comfyui-boot:cu128-slim`, PyTorch 2.11 cu128, runs on RTX 50-series) on 127.0.0.1:8188
+with a healthcheck; the duplicate `--listen` default was removed. Speaches (faster-whisper + Kokoro) on 127.0.0.1:8010: its
+model cache is now owned by uid 1000 (`prep.sh`), and the healthcheck sends the API key (every route, `/health` included,
+needs it). The Blender/FFmpeg worker is now built locally from `worker/Dockerfile` (Debian bookworm: Blender 3.4 + numpy for
+the glTF exporter, FFmpeg 5.1) with `network_mode: none` and `/opt/fraymus/smoke_bpy.py` (exports .glb + .obj), instead of
+the desktop/VNC linuxserver image. `isolate.sh` fences fraymus_agent off from fraymus-media.
+
+**fraymus-train/**: Unsloth (`unsloth/unsloth:latest`, CUDA 12.8, torch 2.11 cu128) with Jupyter (127.0.0.1:8888) and
+Unsloth Studio (127.0.0.1:8000), both passwords generated into the mode-600 `.env` (`UNSLOTH_STUDIO_PASSWORD` added so the
+image does not print a generated one), HF/Triton cache persisted under `data/cache`, healthcheck on `/api/health`.
+`CLOUDFLARE_TUNNEL_TOKEN` is optional now (it was required, which broke `--profile train`); cloudflared uses
+`restart: on-failure:3`. `isolate.sh` fences fraymus_agent off from fraymus-train.
+
+**Fraymus Suite:** `FRAYMUS_MEDIA_APPS` / `FRAYMUS_TRAIN_APPS`; `GET /api/fraymus-suite/status` adds `media` and `train`.
+
+## 23. Hindsight agent memory (fraymus-memory) in fraymus-spine
+
+`fraymus-memory` runs Hindsight v1.3.2 (Vectorize AI, MIT; official image `ghcr.io/vectorize-io/hindsight:1.3.2`, unmodified)
+on the `fraymus-spine` network: storage in its own `hindsight` database / role / schema on `fraymus-pgvector`
+(`init-hindsight.sh`, idempotent, never touches the `fraymus` database), LLM through LiteLLM (`fraymus-local`, max 1
+concurrent call), local embeddings and reranker forced onto CPU, no bundled Ollama. Auth on: `ApiKeyTenantExtension` with
+`HINDSIGHT_API_KEY`, `HINDSIGHT_API_MCP_AUTH_TOKEN` for `/mcp/<bank>/`, `HINDSIGHT_UI_ACCESS_KEY` for the UI; all four
+Hindsight secrets (plus `HINDSIGHT_DB_PASSWORD`) are generated by `prep.sh` into the mode-600 `.env`. Loopback-only ports
+8890 (API + MCP) and 8891 (UI), healthcheck on `/health`, in `isolate.sh`, and in the Fraymus Suite spine section.
+
+## 24. Maestro suite awareness + Hindsight MCP (admin side)
+- Workspace seed (`install/sandbox/workspace`, also copied to the live `/root/fraymus-workspace`): `AGENTS.md` now maps the whole
+  platform (Mirror, Supply Depot, Core Spine, Creative Media, Training), the shared Hindsight memory and the deliberate
+  `fraymus_agent` fences; 5 new skills: `fraymus-suite`, `hindsight-memory`, `creative-media`, `deep-research-crawl4ai`,
+  `training-unsloth` (11 total; `skill.py check` OK).
+- `fraymus-spine/wire-maestro-mcp.sh`: admin -> fraymus-memory bridge (nomad_admin joins fraymus-spine) and a `hindsight` entry
+  in NOMAD's MCP config (Bearer token from .env, mode 600, never in the workspace or git). Allowlist: recall, reflect, retain,
+  sync_retain and read-only lookups; destructive tools are not offered. `isolate.sh` keeps the bridge after redeploys.
+- No MCP client change was needed (Streamable HTTP, SSE, session id and headers were already supported);
+  `tests/unit/hindsight_mcp.spec.ts` pins it against a Hindsight-style server (Bearer, SSE, session, 401).

@@ -1,3 +1,6 @@
+import { useState } from 'react'
+import { speak } from '../../lib/voice'
+import { dedupeAgentMedia } from '../../lib/agent_media_md'
 import classNames from '~/lib/classNames'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
@@ -14,7 +17,9 @@ export default function ChatMessageBubble({ message, onContinue }: ChatMessageBu
     <div
       className={classNames(
         'max-w-[70%] rounded-lg px-4 py-3',
-        message.role === 'user' ? 'bg-desert-green text-white' : 'bg-surface-secondary text-text-primary'
+        message.role === 'user'
+          ? 'bg-desert-green text-white'
+          : 'bg-surface-secondary text-text-primary'
       )}
     >
       {message.images && message.images.length > 0 && (
@@ -95,19 +100,35 @@ export default function ChatMessageBubble({ message, onContinue }: ChatMessageBu
                   {children}
                 </blockquote>
               ),
-              a: ({ children, href }) => (
-                <a
-                  href={href}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-desert-green underline hover:text-desert-green/80"
-                >
-                  {children}
+              // Fraymus Ultimate (stage 3): a spoken reply or a generated image from the agent tools
+              img: ({ src, alt }) => (
+                <a href={src} target="_blank" rel="noopener noreferrer">
+                  <img
+                    src={src}
+                    alt={alt ?? ''}
+                    loading="lazy"
+                    className="my-2 max-h-96 max-w-full rounded-lg border border-border-subtle"
+                  />
                 </a>
               ),
+              a: ({ children, href }) =>
+                href && /^\/api\/agent-media\/[\w-]+\.wav$/.test(href) ? (
+                  <audio controls src={href} className="my-2 w-full max-w-md" preload="none">
+                    {children}
+                  </audio>
+                ) : (
+                  <a
+                    href={href}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-desert-green underline hover:text-desert-green/80"
+                  >
+                    {children}
+                  </a>
+                ),
             }}
           >
-            {message.content}
+            {dedupeAgentMedia(message.content)}
           </ReactMarkdown>
         ) : (
           message.content
@@ -130,6 +151,9 @@ export default function ChatMessageBubble({ message, onContinue }: ChatMessageBu
           )}
         </div>
       )}
+      {message.role === 'assistant' && !message.isStreaming && message.content.trim() && (
+        <SpeakButton text={message.content} />
+      )}
       {message.role === 'assistant' && message.sources && message.sources.length > 0 && (
         <div className="mt-3 border-t border-border-subtle pt-2 text-xs text-text-primary">
           <div className="mb-1 font-medium">Sources</div>
@@ -140,7 +164,10 @@ export default function ChatMessageBubble({ message, onContinue }: ChatMessageBu
                 {src.date && <span className="text-text-secondary"> ({src.date})</span>}
                 {/* Fraymus Ultimate: what the answer took from this source, or that it took nothing */}
                 {src.quoted === false && (
-                  <span className="text-text-muted"> (consulted; the answer does not quote it)</span>
+                  <span className="text-text-muted">
+                    {' '}
+                    (consulted; the answer does not quote it)
+                  </span>
                 )}
                 {src.quote && (
                   <div className="mt-0.5 border-l-2 border-border-default pl-2 italic text-text-secondary">
@@ -163,6 +190,32 @@ export default function ChatMessageBubble({ message, onContinue }: ChatMessageBu
           minute: '2-digit',
         })}
       </div>
+    </div>
+  )
+}
+
+/** Fraymus Ultimate (stage 3): read this reply aloud with the voice on this server (Kokoro, or Piper). */
+function SpeakButton({ text }: { text: string }) {
+  const [state, setState] = useState<'idle' | 'loading' | 'error'>('idle')
+  return (
+    <div className="mt-2 text-xs">
+      <button
+        type="button"
+        onClick={async () => {
+          setState('loading')
+          try {
+            await speak(text)
+            setState('idle')
+          } catch {
+            setState('error')
+          }
+        }}
+        disabled={state === 'loading'}
+        className="rounded border border-border-default px-2 py-0.5 text-text-secondary hover:bg-surface-primary"
+        aria-label="Read this reply aloud"
+      >
+        {state === 'loading' ? 'Speaking…' : state === 'error' ? 'Speech unavailable' : '🔊 Speak'}
+      </button>
     </div>
   )
 }

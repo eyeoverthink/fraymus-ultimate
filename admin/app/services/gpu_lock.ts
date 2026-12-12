@@ -33,6 +33,12 @@ export type GpuWaitResult = {
 
 const FREE: GpuLockState = { held: false, holder: null, pid: null, ageS: null, stale: false }
 
+/**
+ * Stage 3: holder lines of the locks this NOMAD process holds right now. NOMAD's own model calls inside a turn that
+ * holds the lock (the chat model, the vision model, embeddings for a knowledge-base search) must not wait for it.
+ */
+export const OWN_HOLDERS = new Set<string>()
+
 /** Printable ASCII only, short: the holder line is written by another program and shown in the chat. */
 function cleanHolder(line: string | undefined): string | null {
   const s = (line ?? '')
@@ -113,7 +119,9 @@ export async function waitForGpu(
   while (true) {
     const state = await readGpuLock(path, now)
     const waitedMs = now() - start
-    if (!state.held) return { waitedMs, timedOut: false, state }
+    if (!state.held || (state.holder !== null && OWN_HOLDERS.has(state.holder))) {
+      return { waitedMs, timedOut: false, state }
+    }
     if (opts.signal?.aborted || waitedMs >= opts.maxWaitMs)
       return { waitedMs, timedOut: true, state }
     if (opts.onWait && waitedMs - lastNotify >= notifyEveryMs) {
@@ -121,5 +129,141 @@ export async function waitForGpu(
       opts.onWait(state, Math.round(waitedMs / 1000))
     }
     await sleep(Math.min(pollMs, Math.max(1, opts.maxWaitMs - waitedMs)))
+  }
+}
+
+/**
+ * Fraymus Ultimate (agent tools, stage 3): TAKE the shared GPU lock for one NOMAD GPU job — a chat turn on the local
+ * card, a ComfyUI image, a vision call — so the studio waits for NOMAD the way NOMAD waits for the studio.
+ *
+ * Same protocol as fraymus-video-studio's gpu_lock.py: create the file exclusively (O_CREAT|O_EXCL), line 1 the
+ * process id, line 2 the holder's name; renew the file's time while working; remove it when done. Two differences,
+ * both on purpose: NOMAD never removes someone else's lock, not even a stale one (a stale lock is reported as
+ * "GPU busy" for a person to clear), and it only removes its own file after checking the contents are still its own.
+ */
+export type GpuHold = {
+  /** False when no lock was taken (no path configured, or the folder is not writable). */
+  held: boolean
+  waitedMs: number
+  release: () => Promise<void>
+}
+
+export class GpuLockTimeoutError extends Error {
+  constructor(
+    message: string,
+    public readonly state: GpuLockState,
+    public readonly waitedS: number
+  ) {
+    super(message)
+    this.name = 'GpuLockTimeoutError'
+  }
+}
+
+export type AcquireFs = {
+  open: (
+    path: string,
+    flags: string
+  ) => Promise<{ write: (s: string) => Promise<unknown>; close: () => Promise<void> }>
+  readFile: (path: string, enc: 'utf8') => Promise<string>
+  unlink: (path: string) => Promise<void>
+  utimes: (path: string, a: Date, m: Date) => Promise<void>
+  stat: (path: string) => Promise<{ mtimeMs: number }>
+}
+
+const NOOP_HOLD: GpuHold = { held: false, waitedMs: 0, release: async () => {} }
+
+export async function acquireGpuLock(
+  path: string,
+  opts: {
+    holder: string
+    maxWaitMs: number
+    pollMs?: number
+    renewMs?: number
+    notifyEveryMs?: number
+    signal?: AbortSignal
+    onWait?: (state: GpuLockState, waitedS: number) => void
+    /** Called when the lock folder cannot be written: the job goes ahead unlocked (as before stage 3). */
+    onUnwritable?: (error: string) => void
+    now?: () => number
+    sleep?: (ms: number) => Promise<void>
+    fs?: AcquireFs
+    pid?: number
+  }
+): Promise<GpuHold> {
+  const fsImpl: AcquireFs = opts.fs ?? ((await import('node:fs/promises')) as unknown as AcquireFs)
+  const now = opts.now ?? Date.now
+  const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)))
+  const pollMs = opts.pollMs ?? 500
+  const notifyEveryMs = opts.notifyEveryMs ?? 5000
+  const holderLine = opts.holder.replace(/[^\x20-\x7e]/g, '').slice(0, 60) || 'nomad'
+  // a token of our own on line 2, so release() never removes a lock someone else re-created in the meantime
+  const token = `${holderLine} ${Math.random().toString(36).slice(2, 10)}`
+  const body = `${opts.pid ?? process.pid}\n${token}\n`
+  const start = now()
+  let lastNotify = -Infinity
+  while (true) {
+    try {
+      const fh = await fsImpl.open(path, 'wx')
+      try {
+        await fh.write(body)
+      } finally {
+        await fh.close()
+      }
+      break
+    } catch (err: any) {
+      if (err?.code !== 'EEXIST') {
+        opts.onUnwritable?.(err?.message ?? String(err))
+        return { ...NOOP_HOLD, waitedMs: now() - start }
+      }
+    }
+    const waitedMs = now() - start
+    let state: GpuLockState
+    try {
+      const info = await fsImpl.stat(path)
+      const text = await fsImpl.readFile(path, 'utf8')
+      state = interpretLock(text, Math.max(0, (now() - info.mtimeMs) / 1000))
+    } catch {
+      continue // released between our open and our read: try again at once
+    }
+    if (opts.signal?.aborted || waitedMs >= opts.maxWaitMs) {
+      throw new GpuLockTimeoutError(
+        state.stale
+          ? `The graphics card lock has been held by ${state.holder ?? 'another program'} for ${Math.round((state.ageS ?? 0) / 60)} minutes without being renewed. NOMAD does not break other programs' locks; ask whoever runs that job to clear it.`
+          : busyMessage(state, Math.round(waitedMs / 1000)),
+        state,
+        Math.round(waitedMs / 1000)
+      )
+    }
+    if (opts.onWait && waitedMs - lastNotify >= notifyEveryMs) {
+      lastNotify = waitedMs
+      opts.onWait(state, Math.round(waitedMs / 1000))
+    }
+    await sleep(Math.min(pollMs, Math.max(1, opts.maxWaitMs - waitedMs)))
+  }
+
+  const waitedMs = now() - start
+  OWN_HOLDERS.add(token)
+  const renewMs = opts.renewMs ?? 60_000
+  const timer = setInterval(() => {
+    const t = new Date()
+    fsImpl.utimes(path, t, t).catch(() => undefined)
+  }, renewMs)
+  timer.unref?.()
+  let released = false
+  return {
+    held: true,
+    waitedMs,
+    release: async () => {
+      if (released) return
+      released = true
+      clearInterval(timer)
+      OWN_HOLDERS.delete(token)
+      try {
+        const text = await fsImpl.readFile(path, 'utf8')
+        if (text.split(/\r?\n/)[1] === token) await fsImpl.unlink(path)
+      } catch {
+        // already gone
+      }
+    },
   }
 }

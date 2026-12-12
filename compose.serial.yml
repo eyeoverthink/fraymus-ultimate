@@ -1,0 +1,22 @@
+# Fraymus Ultimate: pass a USB serial adapter (Arduino / ESP32) through to nomad_admin so hardware_bridge can see it.
+# Optional overlay, layered after compose.agent-tools.yml:
+#   docker compose -f /opt/project-nomad/compose.yml -f compose.agent-tools.yml -f compose.serial.yml up -d admin
+#
+# Set the device with FRAYMUS_SERIAL_DEVICE (default /dev/ttyUSB0; ESP32/Arduino boards often show up as /dev/ttyACM0).
+# The device must exist when the container starts, or Docker refuses to start it.
+#
+# WSL2: USB is not visible to WSL by default. On Windows, once: `winget install usbipd`, then (admin PowerShell)
+#   usbipd list
+#   usbipd bind --busid <BUSID>
+#   usbipd attach --wsl --busid <BUSID>
+# and check `ls /dev/ttyUSB* /dev/ttyACM*` inside WSL before starting the container. Re-attach after unplugging or
+# rebooting WSL.
+#
+# Today hardware_bridge only LISTS serial devices (serial_list / detect); it has no serial read or write action.
+services:
+  admin:
+    devices:
+      - "${FRAYMUS_SERIAL_DEVICE:-/dev/ttyUSB0}:${FRAYMUS_SERIAL_DEVICE:-/dev/ttyUSB0}"
+    # tty devices are group `dialout` (gid 20 on Debian/Ubuntu); only matters if nomad_admin does not run as root
+    group_add:
+      - "20"

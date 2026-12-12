@@ -1,0 +1,4 @@
+services:
+  admin:
+    image: fraymus-ultimate:embed-gate
+    pull_policy: never

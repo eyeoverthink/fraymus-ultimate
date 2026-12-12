@@ -63,6 +63,8 @@ export const KV_STORE_SCHEMA = {
   'ai.assistantCustomName':     'string',
   'gpu.type':                   'string',
   'ai.remoteOllamaUrl':         'string',
+  // Fraymus Ultimate: where search-model vectors are made: 'auto' (default), 'chat' or 'own'
+  'ai.embedServer':             'string',
   // Outpost: a remote Ollama is often shared with other apps; deleting a model there needs this explicit opt-in
   'ai.allowRemoteModelDelete':  'boolean',
   // Fraymus Ultimate: on a remote (shared) Ollama the chat page no longer unloads other programs' models unless this is on
@@ -74,6 +76,25 @@ export const KV_STORE_SCHEMA = {
   'ai.gpuLockMaxWait':          'string',
   'ai.ollamaFlashAttention':    'boolean',
   'ai.autoThinking':            'boolean',
+  // Fraymus Ultimate (agent tools): offer web_search and execute_python to models that can call tools (unset = on)
+  'ai.agentTools':              'boolean',
+  'ai.runShell':                'boolean', // Fraymus Ultimate stage 4: shell sandbox tool, off unless set
+  // Fraymus Ultimate stage 5 (Duet): proactive thread, watchers, background jobs, approval gate. Off unless set.
+  'duet.enabled':                'boolean',
+  'duet.allowWeb':               'boolean',
+  'duet.watch.kb':               'boolean',
+  'duet.watch.ollama':           'boolean',
+  'duet.watch.containers':       'boolean',
+  'duet.watch.searxng':          'boolean',
+  'duet.watch.mcp':              'boolean',
+  'duet.watch.mqtt':             'boolean',
+  'duet.model':                  'string',
+  'duet.intervalMin':            'string',
+  'duet.quietHours':             'string',
+  'duet.maxPostsPerHour':        'string',
+  'duet.approvalTimeoutS':       'string',
+  'duet.savedQueries':           'string',
+  'duet.ntfyTopic':              'string',
   // Model used for ancillary AI work (chat titles, chat suggestions) instead of
   // whatever chat model the user last used. Unset/null keeps the previous
   // behaviour: titles use the chat model, suggestions use chat.lastModel.

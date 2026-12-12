@@ -1,0 +1,291 @@
+# Fraymus Ultimate (agent tools): web_search through a self-hosted SearXNG, browse_url through a small page reader
+# (stage 2), execute_python in a throwaway Docker container, and (stage 3) generate_image through this machine's
+# ComfyUI, synthesize_audio / speech-to-text through fraymus_voice, and analyze_image through a vision model.
+# Layer it over the main compose file:
+#
+#   sudo bash install/searxng/setup_searxng.sh            # once: writes /opt/project-nomad/searxng/settings.yml
+#   docker build -t fraymus-browse:stage2 install/browse   # the page reader is built locally, never pulled
+#   docker build -t fraymus-voice:stage3 install/voice
+#   docker build -t fraymus-comfy-relay:stage3 install/comfy-relay
+#   (once) a relay token in /opt/project-nomad/comfy-relay/token, and install/comfy-relay/windows_agent.py running on
+#   Windows with the same token (see CHANGES-OUTPOST.md section 17)
+#   docker compose -f /opt/project-nomad/compose.yml -f compose.agent-tools.yml up -d admin searxng browse voice comfy_relay
+#
+# Neither SearXNG nor the page reader publishes a host port: only containers on the NOMAD Docker network (the admin)
+# can reach them. The page reader refuses private, loopback, link-local, Docker-network and cloud-metadata addresses,
+# checked after DNS and again after every redirect.
+services:
+  admin:
+    image: fraymus-ultimate:agent-tools-skills
+    pull_policy: never
+    environment:
+      - SEARXNG_URL=http://fraymus_searxng:8080
+      - PYTHON_SANDBOX_IMAGE=${FRAYMUS_SANDBOX_IMAGE:-fraymus-sandbox:tools}
+      - BROWSE_URL=http://fraymus_browse:8080
+      # stage 3: image generation through this machine's ComfyUI (via the relay), speech, vision helper, and the
+      # context window measured for qwen3:14b on this card (largest that stayed 100% in VRAM)
+      - COMFY_URL=http://fraymus_comfy_relay:8188
+      - VOICE_URL=http://fraymus_voice:8080
+      - AGENT_VISION_MODEL=qwen3-vl:8b
+      - NOMAD_CONTEXT_OVERRIDES=qwen3:14b=16384
+      # stage 4: MCP servers come from /app/storage/mcp/servers.json (NOMAD's own file); run_shell is off unless the
+      # ai.runShell setting is on and runs in throwaway containers from this local image (never pulled);
+      # hardware_bridge reports MQTT (the opt-in broker below) and serial devices honestly
+      - MCP_CONFIG=/app/storage/mcp/servers.json
+      - RUN_SHELL_IMAGE=${FRAYMUS_SANDBOX_IMAGE:-fraymus-sandbox:tools}
+      - HARDWARE_BRIDGE=1
+      # hardware_bridge: ENOTFOUND on fraymus_mqtt just means the opt-in broker below is not running. Start it with
+      # `--profile hardware` (see the mqtt service). SERIAL_DEVICES (comma list) is for devices passed through with
+      # compose.serial.yml; /dev/ttyUSB* and /dev/ttyACM* inside the admin container are found automatically.
+      - MQTT_URL=${MQTT_URL:-mqtt://fraymus_mqtt:1883}
+      - MQTT_PUBLISH_PREFIXES=${MQTT_PUBLISH_PREFIXES:-nomad/}
+      - SERIAL_DEVICES=${SERIAL_DEVICES:-}
+      # stage 5: Duet (off unless the duet.enabled setting is on). Phone notifications go to the opt-in ntfy below,
+      # only when a topic is set in Duet settings; nothing is sent anywhere else.
+      - NTFY_URL=http://fraymus_ntfy:8080
+      # persistent workspace for execute_python / run_shell. Empty = the original throwaway 64 MB /work tmpfs. Set it to
+      # an ABSOLUTE HOST path (the Docker daemon resolves it, not nomad_admin), e.g. /home/<you>/fraymus-workspace on
+      # the WSL2 ext4 disk or /mnt/d/fraymus-workspace. Create it first, owned by the sandbox user:
+      #   sudo install -d -o 65534 -g 65534 -m 0775 /home/<you>/fraymus-workspace
+      # FRAYMUS_WORKSPACE_MODE=ro mounts it read-only.
+      - FRAYMUS_WORKSPACE=${FRAYMUS_WORKSPACE:-}
+      - FRAYMUS_WORKSPACE_MODE=${FRAYMUS_WORKSPACE_MODE:-rw}
+      # sandbox network and limits for execute_python / run_shell (the values below are the defaults)
+      #   AGENT_SANDBOX_NETWORK: none | bridge (internet only) | fraymus_agent (reaches only fraymus_mqtt) |
+      #   project-nomad_default (reaches nomad_ollama, nomad_kiwix_server, ... but ALSO nomad_mysql, nomad_redis, nomad_admin)
+      - AGENT_SANDBOX_NETWORK=${AGENT_SANDBOX_NETWORK:-none}
+      - AGENT_SANDBOX_MEMORY_MB=${AGENT_SANDBOX_MEMORY_MB:-256}
+      - AGENT_SANDBOX_CPUS=${AGENT_SANDBOX_CPUS:-1}
+      - AGENT_SANDBOX_PIDS=${AGENT_SANDBOX_PIDS:-64}
+      - AGENT_SANDBOX_FSIZE_MB=${AGENT_SANDBOX_FSIZE_MB:-32}
+      - AGENT_PYTHON_TIMEOUT_MS=${AGENT_PYTHON_TIMEOUT_MS:-20000}
+      - AGENT_SHELL_TIMEOUT_MS=${AGENT_SHELL_TIMEOUT_MS:-30000}
+    volumes:
+      # stage 3: NOMAD now TAKES the shared GPU lock (fraymus-video-studio's protocol), so this folder is writable;
+      # NOMAD only ever creates and removes its own gpu.lock there
+      - /mnt/d/Models/fraymus:/gpu-lock
+      # Maestro: skills, AGENTS.md and the receipt chain the chat loads (same folder the sandbox gets at /work)
+      - ${FRAYMUS_WORKSPACE:-/root/fraymus-workspace}:/fraymus-workspace
+
+  searxng:
+    image: searxng/searxng:2026.12.6-410179429@sha256:649ac027b32c7175cd21f7dfb52d2aac208a4366d8fdb5df9861320b8c377581
+    container_name: fraymus_searxng
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    volumes:
+      # settings.yml holds this install's secret_key; generated locally by setup_searxng.sh, never committed
+      - /opt/project-nomad/searxng:/etc/searxng
+    # runs as SearXNG's own uid, so the 0600 settings.yml stays readable by it alone
+    user: "977:977"
+    cap_drop:
+      - ALL
+    networks:
+      default: {}
+      agent_sandbox:
+        aliases: [searxng]
+    security_opt:
+      - no-new-privileges:true
+
+  browse:
+    image: fraymus-browse:stage2
+    pull_policy: never
+    container_name: fraymus_browse
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    user: "65534:65534"
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m
+    cap_drop:
+      - ALL
+    networks:
+      default: {}
+      agent_sandbox:
+        aliases: [browse]
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 512m
+    pids_limit: 64
+
+  # stage 3: Kokoro / Piper / faster-whisper on the CPU, reading the studio's model files read-only
+  voice:
+    image: fraymus-voice:stage3
+    pull_policy: never
+    container_name: fraymus_voice
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    environment:
+      - HF_HUB_OFFLINE=1
+      # onnxruntime and CTranslate2 start a thread per core by default (24 here); keep them to the 4 CPUs allowed
+      - OMP_NUM_THREADS=4
+      - VOICE_THREADS=4
+    volumes:
+      - /mnt/d/Models/fraymus-video-studio:/models/studio:ro
+      - /mnt/d/Models/huggingface/hub:/models/hf-hub:ro
+    user: "65534:65534"
+    read_only: true
+    tmpfs:
+      # exec: Kokoro's phonemizer copies libespeak-ng into a temp folder and loads it from there
+      - /tmp:size=128m,exec
+    cap_drop:
+      - ALL
+    networks:
+      default: {}
+      agent_sandbox:
+        aliases: [voice]
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 3g
+    cpus: 4
+    pids_limit: 512
+
+  # stage 3: reverse tunnel to ComfyUI on Windows loopback. The front port (8188) is only on the Docker network; the
+  # back port is published on WSL's 127.0.0.1 only, which Windows reaches as 127.0.0.1:18188. Nothing on the LAN.
+  comfy_relay:
+    image: fraymus-comfy-relay:stage3
+    pull_policy: never
+    container_name: fraymus_comfy_relay
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    ports:
+      - "127.0.0.1:18188:9188"
+    volumes:
+      - /opt/project-nomad/comfy-relay/token:/run/relay/token:ro
+    user: "65534:65534"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 128m
+    pids_limit: 32
+
+  # stage 4, OPT-IN: a small MQTT broker for hardware_bridge, on the Docker network only (no published port).
+  # Not started by default. Once: sudo install -D -m 644 install/mqtt/mosquitto.conf /opt/project-nomad/mqtt/mosquitto.conf
+  # (or point FRAYMUS_MQTT_CONF at another copy), then:
+  #   docker compose -f /opt/project-nomad/compose.yml -f compose.agent-tools.yml --profile hardware up -d mqtt
+  # It joins the same default network as admin, so `mqtt://fraymus_mqtt:1883` resolves from nomad_admin.
+  mqtt:
+    image: eclipse-mosquitto:2
+    profiles: ["hardware"]
+    container_name: fraymus_mqtt
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "2"
+    volumes:
+      # copied once from install/mqtt/mosquitto.conf (see above)
+      - ${FRAYMUS_MQTT_CONF:-/opt/project-nomad/mqtt/mosquitto.conf}:/mosquitto/config/mosquitto.conf:ro
+    user: "1883:1883"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 64m
+    pids_limit: 32
+    # default = the network admin is on; agent_sandbox = a narrow network the sandbox can join to reach only this broker
+    networks:
+      default: {}
+      agent_sandbox:
+        aliases: [mqtt]
+    healthcheck:
+      test: ["CMD-SHELL", "mosquitto_sub -h 127.0.0.1 -t '$$SYS/#' -C 1 -W 3 >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+
+  # stage 5, OPT-IN: ntfy for Duet phone notifications. Not started by default. Published on loopback only; to reach it
+  # from a phone, expose it on the tailnet yourself (e.g. `tailscale serve` on the host). Messages are kept in memory.
+  # docker compose ... --profile notify up -d ntfy
+  ntfy:
+    image: binwiederhier/ntfy:v2.38.4@sha256:921f9adcb8687d2e72904519b572f7dafdcba51fc37984d0df5466c88ec15559
+    profiles: ["notify"]
+    container_name: fraymus_ntfy
+    command: serve
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "2"
+    environment:
+      - NTFY_LISTEN_HTTP=:8080
+      - NTFY_BEHIND_PROXY=false
+    ports:
+      - "127.0.0.1:18090:8080"
+    user: "65534:65534"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 64m
+    pids_limit: 32
+
+  # HTTP Lab (FraymusBrainy): zero-dependency MCP server (POST /mcp) + panel (/). Token and allowlist live in
+  # /opt/http-lab/.env (mode 600). Only on fraymus_agent (alias httplab), so the sandbox reaches it by name; published on
+  # 8787 so Windows / the phone can use it, and nomad_admin reaches it at http://host.docker.internal:8787/mcp.
+  httplab:
+    image: node:22-alpine
+    container_name: fraymus_httplab
+    restart: unless-stopped
+    command: ["node", "/app/server.mjs"]
+    env_file:
+      - /opt/http-lab/.env
+    environment:
+      - HTTP_LAB_PORT=8787
+      - HTTP_LAB_HOST=0.0.0.0
+      - HTTP_LAB_RECEIPTS=/data/receipts.jsonl
+    volumes:
+      - /opt/http-lab/app:/app:ro
+      - /opt/http-lab/data:/data
+    ports:
+      - "8787:8787"
+    networks:
+      agent_sandbox:
+        aliases: [httplab]
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "2"
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 256m
+    pids_limit: 64
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8787/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+networks:
+  # created when the mqtt service starts; AGENT_SANDBOX_NETWORK=fraymus_agent puts sandbox containers on it
+  agent_sandbox:
+    name: fraymus_agent
+    # NOT internal: the sandbox gets the internet (Vaughn's choice). Services joined here are reachable by alias.
+    # nomad_ollama and nomad_kiwix_server are created by the admin, not compose: /usr/local/sbin/fraymus-agent-net.sh
+    # attaches them and drops traffic from this network to project-nomad_default (mysql, redis, admin, published ports).

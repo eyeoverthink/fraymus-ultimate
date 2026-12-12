@@ -30,6 +30,24 @@ export function validateSettingValue(key: KVStoreKey, value: unknown): string | 
                 return 'Time window values must be in 24-hour HH:MM format (e.g. "20:00").'
             }
             return null
+        case 'duet.quietHours':
+            if (value === '' || value === null || value === undefined) return null
+            if (typeof value !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d-([01]\d|2[0-3]):[0-5]\d$/.test(value.replace(/\s/g, ''))) {
+                return 'Quiet hours must look like "22:00-07:00".'
+            }
+            return null
+        case 'duet.intervalMin':
+        case 'duet.maxPostsPerHour':
+        case 'duet.approvalTimeoutS': {
+            const num = Number(value)
+            const [min, max] = key === 'duet.approvalTimeoutS' ? [10, 86400] : key === 'duet.intervalMin' ? [1, 1440] : [1, 120]
+            if (!Number.isInteger(num) || num < min || num > max) return `Must be a whole number between ${min} and ${max}.`
+            return null
+        }
+        case 'duet.ntfyTopic':
+            if (value === '' || value === null || value === undefined) return null
+            if (typeof value !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(value)) return 'Topic: letters, digits, - and _ only.'
+            return null
         case 'autoUpdate.cooloffHours':
         case 'contentAutoUpdate.cooloffHours': {
             const num = Number(value)
@@ -51,6 +69,11 @@ export function validateSettingValue(key: KVStoreKey, value: unknown): string | 
             if (!/\.lock$/i.test(p)) return 'The lock file must be a file ending in .lock.'
             return null
         }
+        // Fraymus Ultimate: where search-model vectors are made
+        case 'ai.embedServer':
+            return value === 'auto' || value === 'chat' || value === 'own'
+                ? null
+                : 'Choose auto, chat or own for the search model server.'
         case 'ai.gpuLockMaxWait': {
             const num = Number(value)
             if (!Number.isInteger(num) || num < 0 || num > 900) {

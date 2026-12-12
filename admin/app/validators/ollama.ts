@@ -6,7 +6,13 @@ export const chatSchema = vine.compile(
     messages: vine.array(
       vine.object({
         role: vine.enum(['system', 'user', 'assistant'] as const),
-        content: vine.string(),
+        // Fraymus Ultimate (stage 3): the body parser turns "" into null (convertEmptyStringsToNull), so an assistant
+        // turn with no visible text (an answer cut off while still thinking) made the whole history fail with 422
+        // and "Continue" could never work. An empty (null) content is an empty string.
+        content: vine
+          .string()
+          .nullable()
+          .transform((v) => v ?? ''),
       })
     ),
     stream: vine.boolean().optional(),

@@ -280,3 +280,16 @@ export function parseUserContextCap(raw: string | null | undefined): number | un
   const value = Number.parseInt(raw, 10)
   return Number.isFinite(value) && value >= MIN_CONTEXT ? value : undefined
 }
+
+/** Fraymus Ultimate (stage 3): "model=tokens,model=tokens" -> { model: tokens }. Bad entries are ignored. */
+export function parseContextOverrides(raw: string | undefined): Record<string, number> {
+  const out: Record<string, number> = {}
+  for (const part of (raw ?? '').split(',')) {
+    const at = part.lastIndexOf('=')
+    if (at <= 0) continue
+    const name = part.slice(0, at).trim()
+    const n = Number.parseInt(part.slice(at + 1).trim(), 10)
+    if (name && Number.isFinite(n) && n >= 2048 && n <= 1_048_576) out[name] = n
+  }
+  return out
+}

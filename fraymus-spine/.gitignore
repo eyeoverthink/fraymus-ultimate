@@ -1,0 +1,6 @@
+.env
+.env.*
+!.env.example
+data/
+# The root .gitignore ignores docker-compose.yml (deployed copies hold secrets); this one is a secret-free template.
+!docker-compose.yml

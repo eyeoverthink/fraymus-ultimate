@@ -80,6 +80,9 @@ export default class SettingsController {
     const autoThinking = await KVStore.getValue('ai.autoThinking')
     const tasksModel = await KVStore.getValue('ai.tasksModel')
     const ragEnabled = await KVStore.getValue('rag.enabled')
+    // Fraymus Ultimate (agent tools)
+    const agentTools = await KVStore.getValue('ai.agentTools')
+    const runShell = await KVStore.getValue('ai.runShell')
     // Outpost settings
     const libraryGroundAnswers = await KVStore.getValue('library.groundAnswers')
     const libraryPlaceAnswers = await KVStore.getValue('library.placeAnswers')
@@ -91,6 +94,11 @@ export default class SettingsController {
     const minRelevance = await KVStore.getValue('rag.minRelevance')
     const relevanceCheck = await KVStore.getValue('rag.relevanceCheck')
     const responseStyle = await KVStore.getValue('ai.responseStyle')
+    // Fraymus Ultimate: where search-model vectors are made, and why
+    const embedServerMode = String((await KVStore.getValue('ai.embedServer')) ?? 'auto')
+    const embedRoute = remoteOllamaUrl
+      ? await this.ollamaService.embedServer().catch(() => null)
+      : null
     // Resolved window per installed model, so the setting shows what "Auto"
     // actually produced rather than leaving the user to guess. Best-effort:
     // a model whose metadata can't be read simply doesn't get a badge.
@@ -116,6 +124,8 @@ export default class SettingsController {
           autoThinking: autoThinking ?? false,
           tasksModel: tasksModel ?? '',
           ragEnabled: ragEnabled ?? true,
+          agentTools: agentTools ?? true,
+          runShell: runShell === true,
           libraryGroundAnswers: libraryGroundAnswers ?? true,
           libraryPlaceAnswers: libraryPlaceAnswers ?? true,
           allowRemoteModelDelete: allowRemoteModelDelete ?? false,
@@ -130,6 +140,8 @@ export default class SettingsController {
           // Resolved rather than raw, for the same reason: unset means 'auto',
           // and the select shouldn't have to know that.
           responseStyle: parseResponseStyle(responseStyle),
+          embedServerMode,
+          embedRoute: embedRoute ? { where: embedRoute.where, reason: embedRoute.reason } : null,
         },
         resolvedContextWindows,
       },
@@ -187,9 +199,9 @@ export default class SettingsController {
   }
 
   async getSetting({ request, response }: HttpContext) {
-    const { key } = await getSettingSchema.validate({ key: request.qs().key });
-    const value = await KVStore.getValue(key);
-    return response.status(200).send({ key, value });
+    const { key } = await getSettingSchema.validate({ key: request.qs().key })
+    const value = await KVStore.getValue(key)
+    return response.status(200).send({ key, value })
   }
 
   async updateSetting({ request, response }: HttpContext) {
@@ -199,6 +211,10 @@ export default class SettingsController {
       return response.status(422).send({ success: false, message: valueError })
     }
     await this.systemService.updateSetting(reqData.key, reqData.value)
+    // Fraymus Ultimate: choose the embedding server again after a change that affects it
+    if (reqData.key === 'ai.embedServer' || reqData.key === 'ai.remoteOllamaUrl') {
+      OllamaService.resetEmbedRoute()
+    }
     return response.status(200).send({ success: true, message: 'Setting updated successfully' })
   }
 }
