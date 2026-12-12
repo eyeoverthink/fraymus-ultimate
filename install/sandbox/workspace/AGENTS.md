@@ -39,11 +39,12 @@ socket, and every Supply, Spine (incl. fraymus-memory), Media and Train service,
 refused: that is the security design, not an outage. Use the admin tools instead (web_search, browse_url,
 generate_image, synthesize_audio, mcp__hindsight__*, read_skill), or ask Vaughn to run the host-side step.
 
-## Workspace skills (22)
+## Workspace skills (23)
 Platform and media: skill-creator, skill-authoring, self-install, video-creation, web-builder, github-ops, fraymus-suite,
-hindsight-memory, creative-media, deep-research-crawl4ai, training-unsloth.
+hindsight-memory, creative-media, deep-research-crawl4ai, training-unsloth, de-fraymed-protocol.
 Offline engineering pack (work with the network unplugged): plan-and-spike, systematic-debugging, tdd-and-verification,
 code-review-and-patches, codebase-inspection, local-documents, canvas-dashboards, routines-and-watchers,
 offline-unblock, security-hygiene, local-wiki. Index: /work/skills/README.md.
 - Plan non-trivial work first (@plan-and-spike); debug root cause first (@systematic-debugging); never claim done
   without fresh evidence (@tdd-and-verification); when blocked, walk @offline-unblock before giving up.
+- Layer 5 model tiers (Reflex/Deliberate), RFC 8785 receipts, OutcomeVector gate, Persona Forge Modelfiles and the Discovery Copilot SOW: @de-fraymed-protocol (host-side model steps go to Vaughn; never curl Ollama or LiteLLM).

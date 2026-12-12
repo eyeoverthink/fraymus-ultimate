@@ -35,6 +35,22 @@ curl -s localhost:4000/v1/chat/completions -H "Authorization: Bearer $LITELLM_MA
   -d '{"model":"fraymus-local","messages":[{"role":"user","content":"hi"}]}'
 ```
 
+## Layer 5 model tiers (DE-FRAYMED Reflex / Deliberate)
+Four more model groups sit beside the three above (all local Ollama, free, private):
+
+| Alias | Env var | Chain on failure |
+|---|---|---|
+| `fraymus-reflex` | `FRAYMUS_REFLEX_MODEL` | `fraymus-reflex-fallback` -> `fraymus-offline` (never a cloud hop) |
+| `fraymus-reflex-fallback` | `FRAYMUS_REFLEX_FALLBACK_MODEL` | `fraymus-offline` |
+| `fraymus-deliberate` | `FRAYMUS_DELIBERATE_MODEL` | `fraymus-deliberate-fallback` -> `fraymus-local` -> `fraymus-gemini` -> `fraymus-offline` |
+| `fraymus-deliberate-fallback` | `FRAYMUS_DELIBERATE_FALLBACK_MODEL` | `fraymus-local` -> `fraymus-gemini` -> `fraymus-offline` |
+
+All four default to `ollama_chat/llama3.1:8b` (already pulled), so they answer with zero downloads. Once pulled, override in `.env`:
+`FRAYMUS_REFLEX_MODEL=ollama_chat/llama3.2:3b`, `FRAYMUS_DELIBERATE_MODEL=ollama_chat/qwen3:14b`,
+`FRAYMUS_DELIBERATE_FALLBACK_MODEL=ollama_chat/gpt-oss:20b`, then `docker compose up -d --no-deps litellm`. Keep one big model loaded at a
+time on a 12 GB GPU. The spend cap (`LITELLM_MAX_BUDGET_USD`, 30 days) covers all groups; only `fraymus-gemini` is metered.
+Maestro's contracts for these tiers (envelopes, receipts, gate) are in the `de-fraymed-protocol` skill.
+
 ## Database (init-pgvector.sql)
 `vector` extension plus `provenance_ledger` (prev_sha256 -> entry_sha256 chain, signature, actor, payload_json),
 `ouroboros_runs` (draft/test/verdict) and `rag_chunks` (`embedding vector(768)`, HNSW cosine index). Init runs only on an

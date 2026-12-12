@@ -28,6 +28,7 @@ loads one on demand; in a shell, `python3 /work/tools/skill.py load <name>`. Hou
 | [offline-unblock](offline-unblock/SKILL.md) | Troubleshooting ladder for missing tools/packages/failures: local docs, caches, substitutes, then ask |
 | [security-hygiene](security-hygiene/SKILL.md) | Zero-leak secrets, prompt-injection discipline, respect the fences, receipts and manifests |
 | [local-wiki](local-wiki/SKILL.md) | Offline Markdown knowledge base in /work/wiki with sourced facts, runbooks and drift checks |
+| [de-fraymed-protocol](de-fraymed-protocol/SKILL.md) | DE-FRAYMED contracts: Reflex/Deliberate envelopes, RFC 8785 JCS receipts, OutcomeVector gate, Persona Forge Modelfiles, Discovery Copilot to SOW; stdlib Python and Node, offline |
 
 ## Built-in tools (/work/tools)
 - `python3 /work/tools/skill.py list | check | load NAME | run NAME | new NAME --description "..."` — skills use the Scott-Studio SKILL.md format (kebab-case folder, YAML frontmatter `name` + `description`); every load/run is receipted with the SKILL.md SHA-256.
