@@ -3,8 +3,10 @@
  */
 import * as assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import {
+  AUTO_CLICK_DEFAULT,
   FillUndoStack,
   HUMAN_GATE_KEYWORDS,
   PLANNER_VERSION,
@@ -30,7 +32,8 @@ test('planner version and greeting are the offline deterministic ones', () => {
   const p = planUiCommand('go to mirror', ctx())
   assert.equal(p.plannerVersion, 'offline-deterministic-planner-v1')
   assert.equal(PLANNER_VERSION, 'offline-deterministic-planner-v1')
-  assert.match(SQUAD_GREETING, /Promote, Open GitHub PR, Clear History, Delete, Reset\) always pause for your click/)
+  assert.match(SQUAD_GREETING, /Promote, Open GitHub PR, Clear History, Delete, Reset, Restart, Kill, Stop, Shutdown\) always pause for your click/)
+  assert.match(SQUAD_GREETING, /Auto-Click starts OFF/)
 })
 
 test('@Navigator resolves every main view', () => {
@@ -217,4 +220,45 @@ test('unrecognized text is reported, never guessed into a click', () => {
   assert.equal(p.status, 'unrecognized')
   assert.equal(p.steps.length, 0)
   assert.equal(planUiCommand('   ', ctx()).status, 'empty')
+})
+
+test('Auto-Click defaults to OFF: no click auto-executes unless autoClick is explicitly true', () => {
+  assert.equal(AUTO_CLICK_DEFAULT, false)
+  const items = [{ ref: 's', tag: 'button', text: 'Save' }]
+  const noFlag = planUiCommand('click Save', { path: '/home', clickables: items } as any).steps[0] as ClickStep
+  assert.deepEqual([noFlag.requiresHumanGate, noFlag.autoExecute], [false, false])
+  // the drawer starts from AUTO_CLICK_DEFAULT under a new session-scoped key, so an old saved ON does not carry over
+  const src = readFileSync(new URL('../../inertia/components/ui_squad/UiAgentSquad.tsx', import.meta.url), 'utf8')
+  assert.match(src, /load\(K_AUTO, AUTO_CLICK_DEFAULT\)/)
+  assert.doesNotMatch(src, /load\(K_AUTO, true/)
+  assert.match(src, /K_AUTO = 'uas:autoClick\.v2'/)
+})
+
+test('restart, kill, stop service, stop and shutdown ALWAYS pause for a human, even with Auto-Click ON', () => {
+  const items = [
+    { ref: 'r1', tag: 'button', text: 'Restart' }, { ref: 'k1', tag: 'button', text: 'Kill process' },
+    { ref: 's1', tag: 'button', text: 'Stop service' }, { ref: 's2', tag: 'button', text: 'Stop' },
+    { ref: 'h1', tag: 'button', text: 'Shutdown' }, { ref: 'ok', tag: 'button', text: 'Save' },
+  ]
+  const cases: [string, string][] = [
+    ['click Restart', 'restart'], ['restart ollama', 'restart'], ['reboot the box', 'restart'], ['press Kill process', 'kill'],
+    ['kill the container', 'kill'], ['stop service', 'stop service'], ['stop the ollama service', 'stop service'],
+    ['click Stop', 'stop'], ['stop generating', 'stop'], ['shutdown', 'shutdown'], ['shut down the server', 'shutdown'],
+    ['click Shutdown', 'shutdown'], ['power off', 'shutdown'],
+  ]
+  for (const [c, reason] of cases) {
+    const s = planUiCommand(c, ctx({ clickables: items, autoClick: true })).steps[0] as ClickStep
+    assert.equal(s.kind, 'click', c)
+    assert.equal(s.requiresHumanGate, true, c)
+    assert.equal(s.autoExecute, false, c)
+    assert.equal(s.gateReason, reason, c)
+  }
+  for (const k of ['restart', 'kill', 'stop service', 'stop', 'shutdown']) assert.ok((HUMAN_GATE_KEYWORDS as readonly string[]).includes(k), k)
+  // a safe word that only resolves to a gated element is still gated by the element label
+  const s = planUiCommand('click ollama', ctx({ clickables: [{ ref: 'x', tag: 'button', text: 'Restart Ollama' }] })).steps[0] as ClickStep
+  assert.deepEqual([s.elementRef, s.requiresHumanGate, s.autoExecute], ['x', true, false])
+  // "and restart" starts a new clause instead of hiding inside the previous one
+  assert.deepEqual(splitClauses('go to models and restart ollama'), ['go to models', 'restart ollama'])
+  // safe controls are unaffected
+  for (const k of ['Save', 'Start', 'Next', 'Refresh', 'Status']) assert.equal(classifyClick(k).requiresHumanGate, false, k)
 })

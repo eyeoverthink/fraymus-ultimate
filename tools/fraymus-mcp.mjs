@@ -8,6 +8,7 @@
 //   Codex:        [mcp_servers.fraymus] command = "node", args = ["tools/fraymus-mcp.mjs"]
 //   Hermes/OpenClaw: any stdio MCP client config with the same command.
 //   Get a grant:  curl -s -X POST http://localhost:8085/api/mirror/grant -H 'content-type: application/json' \
+//                   -H "x-fraymus-operator-token: $FRAYMUS_MIRROR_OPERATOR_TOKEN" \
 //                   -d '{"scopes":["read"]}' > ~/.fraymus/grant.json && chmod 600 ~/.fraymus/grant.json
 import { readFileSync } from 'node:fs'
 import { createInterface } from 'node:readline'

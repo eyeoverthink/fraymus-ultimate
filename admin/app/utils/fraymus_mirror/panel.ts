@@ -37,6 +37,7 @@ const byId=(i)=>document.getElementById(i);const state={grant:null,skills:[],act
 const SCOPES=['read','write','network','exec','browser','gpu','remote'];
 byId('perms').innerHTML=SCOPES.map(s=>'<label><input type="checkbox" value="'+s+'" '+(s==='read'?'checked':'')+'> '+s+'</label>').join(' ')+' <span class="pill ok">sandbox: on</span>';
 const j=(u,o)=>fetch(u,o).then(r=>r.json());const post=(u,b)=>j(u,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(b)});
+const OPK='fraymus:operatorToken';async function opPost(u,b){for(let i=0;i<2;i++){const r=await fetch(u,{method:'POST',headers:{'content-type':'application/json','x-fraymus-operator-token':sessionStorage.getItem(OPK)||''},body:JSON.stringify(b)});const x=await r.json().catch(()=>({}));if(r.ok)return x;if(r.status!==401)throw new Error(x.error||('HTTP '+r.status));sessionStorage.removeItem(OPK);const t=prompt('Operator token (FRAYMUS_MIRROR_OPERATOR_TOKEN) to approve grants and handoffs:');if(!t)break;sessionStorage.setItem(OPK,t.trim())}throw new Error('operator token required')}
 const show=(x)=>byId('out').textContent=typeof x==='string'?x:JSON.stringify(x,null,2);
 function copy(t){navigator.clipboard&&navigator.clipboard.writeText(t)}
 async function refresh(){const s=await j('/api/mirror/status');state.activeModel=s.activeModel;byId('label').textContent=s.label;byId('base').textContent=s.endpoint.openaiBase;
@@ -48,12 +49,12 @@ byId('feed').innerHTML=r.feed.map(x=>'<div><code>'+x.hash.slice(0,12)+'</code> '
 async function loadSkills(){state.skills=await j('/api/mirror/skills');byId('skill').innerHTML=state.skills.map(s=>'<option>'+s.id+'</option>').join('');example()}
 function example(){const s=state.skills.find(x=>x.id===byId('skill').value);if(!s)return;byId('scopes').textContent='needs scopes: '+s.requiredScopes.join(', ')+' — '+s.description;
 const o={};for(const k of (s.inputSchema.required||[]))o[k]='';byId('input').value=JSON.stringify(o,null,2)}
-async function approve(){const scopes=[...document.querySelectorAll('#perms input:checked')].map(i=>i.value);const g=await post('/api/mirror/grant',{scopes});state.grant=g.grant;byId('grantinfo').textContent='grant '+g.grant.sessionId.slice(0,8)+': '+g.grant.scopes.join(',');refresh()}
+async function approve(){const scopes=[...document.querySelectorAll('#perms input:checked')].map(i=>i.value);let g;try{g=await opPost('/api/mirror/grant',{scopes})}catch(e){return show(String(e.message||e))}state.grant=g.grant;byId('grantinfo').textContent='grant '+g.grant.sessionId.slice(0,8)+': '+g.grant.scopes.join(',');refresh()}
 async function quick(id,input){byId('skill').value=id;byId('input').value=JSON.stringify(input,null,2);return invoke()}
 async function invoke(){let input;try{input=JSON.parse(byId('input').value||'{}')}catch(e){return show('input is not JSON')}const [ns,name]=byId('skill').value.split('.');
 show('running…');const r=await post('/api/mirror/skills/'+ns+'/'+name,{grant:state.grant,input});show(r);refresh();return r}
 async function codeRun(){const code=prompt('Bash to run in the sandbox?');if(!code)return;const perms={read:true,write:hasScope('write'),network:hasScope('network')};
-if(!confirm('Approve and sign this handoff?\\n\\n'+code+'\\n\\npermissions '+JSON.stringify(perms)))return;const h=await post('/api/mirror/handoff',{lang:'bash',code,permissions:perms,approved:true,approver:'panel'});
+if(!confirm('Approve and sign this handoff?\\n\\n'+code+'\\n\\npermissions '+JSON.stringify(perms)))return;let h;try{h=await opPost('/api/mirror/handoff',{lang:'bash',code,permissions:perms,approved:true,approver:'panel'})}catch(e){return show(String(e.message||e))}
 quick('sandbox_exec.run',{handoff:h.handoff})}
 function hasScope(s){return !!(state.grant&&state.grant.scopes.includes(s))}
 async function connect(){quick('agent_bridge.connect',{agent:byId('agent').value})}

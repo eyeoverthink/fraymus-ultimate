@@ -3,7 +3,8 @@ const B = process.env.MIRROR_BASE || 'http://127.0.0.1:8080'
 let pass = 0, fail = 0
 const check = (name, ok, info = '') => { ok ? pass++ : fail++; console.log(`${ok ? 'PASS' : 'FAIL'} ${name}${info ? ' — ' + info : ''}`) }
 const get = async (p) => { const r = await fetch(B + p); return { status: r.status, body: await r.json().catch(() => null) } }
-const post = async (p, b) => { const r = await fetch(B + p, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) }); return { status: r.status, headers: r.headers, body: await r.json().catch(() => null) } }
+const OP = process.env.FRAYMUS_MIRROR_OPERATOR_TOKEN || ''
+const post = async (p, b) => { const r = await fetch(B + p, { method: 'POST', headers: { 'content-type': 'application/json', 'x-fraymus-operator-token': OP }, body: JSON.stringify(b) }); return { status: r.status, headers: r.headers, body: await r.json().catch(() => null) } }
 const skill = async (id, grant, input) => { const r = await post('/api/mirror/skills/' + id.replace('.', '/'), { grant, input }); if (r.body) r.body.ok = ['OK', 'HEALED'].includes(r.body.status); return r }
 const short = (x) => JSON.stringify(x).slice(0, 220)
 

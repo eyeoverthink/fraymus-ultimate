@@ -43,6 +43,10 @@ services:
       # stage 5: Duet (off unless the duet.enabled setting is on). Phone notifications go to the opt-in ntfy below,
       # only when a topic is set in Duet settings; nothing is sent anywhere else.
       - NTFY_URL=http://fraymus_ntfy:8080
+      # optional: operator token for POST /api/mirror/grant and /handoff (empty = off) and extra CORS origins
+      # (empty = same-origin + localhost); see admin/.env.example
+      - FRAYMUS_MIRROR_OPERATOR_TOKEN=${FRAYMUS_MIRROR_OPERATOR_TOKEN:-}
+      - CORS_ALLOWED_ORIGINS=${CORS_ALLOWED_ORIGINS:-}
       # persistent workspace for execute_python / run_shell. Empty = the original throwaway 64 MB /work tmpfs. Set it to
       # an ABSOLUTE HOST path (the Docker daemon resolves it, not nomad_admin), e.g. /home/<you>/fraymus-workspace on
       # the WSL2 ext4 disk or /mnt/d/fraymus-workspace. Create it first, owned by the sandbox user:

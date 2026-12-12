@@ -4,13 +4,16 @@
  *
  * Pure TypeScript with no DOM, node or npm imports so the same code runs in the unit tests (node --test) and in the
  * browser drawer (inertia/components/ui_squad). No LLM and no network: every plan is a deterministic parse of the text.
- * Irreversible or human-gated clicks (Promote, Open GitHub PR, Clear History, Delete, Reset, ...) ALWAYS pause for a
- * real human click on a confirmation card, even with Auto-Click ON; the planner can never confirm its own gate.
+ * Irreversible or human-gated clicks (Promote, Open GitHub PR, Clear History, Delete, Reset, Restart, Kill, Stop,
+ * Shutdown, ...) ALWAYS pause for a real human click on a confirmation card, even with Auto-Click ON; the planner can
+ * never confirm its own gate. Auto-Click itself defaults to OFF (AUTO_CLICK_DEFAULT).
  */
 
 export const PLANNER_VERSION = 'offline-deterministic-planner-v1' as const
 export type SquadAgent = '@Navigator' | '@FormPilot' | '@ClickOps' | '@UXAuditor'
 export const SQUAD_AGENTS: readonly SquadAgent[] = ['@Navigator', '@FormPilot', '@ClickOps', '@UXAuditor']
+/** Auto-Click starts OFF: every click asks first until the operator turns it on for the session. */
+export const AUTO_CLICK_DEFAULT = false
 
 // ── Routes (@Navigator) ───────────────────────────────────────────────────────────────────────────────────────────────
 export type UiRoute = { path: string; label: string; aliases: string[]; inertia: boolean }
@@ -49,7 +52,7 @@ export function resolveRoute(target: string): UiRoute | null {
 // ── Human gate classification (@ClickOps) ─────────────────────────────────────────────────────────────────────────────
 export const HUMAN_GATE_KEYWORDS = [
   'promote', 'open github pr', 'clear history', 'delete', 'remove', 'reset', 'wipe', 'destroy', 'force', 'publish',
-  'deploy', 'uninstall', 'purge',
+  'deploy', 'uninstall', 'purge', 'restart', 'kill', 'stop service', 'stop', 'shutdown',
 ] as const
 const GATE_PATTERNS: { re: RegExp; reason: string }[] = [
   { re: /\bpromot(e|es|ed|ing|ion)\b/, reason: 'promote' },
@@ -65,7 +68,12 @@ const GATE_PATTERNS: { re: RegExp; reason: string }[] = [
   { re: /\bdeploy(s|ed|ing|ment)?\b/, reason: 'deploy' },
   { re: /\buninstall(s|ed|ing)?\b/, reason: 'uninstall' },
   { re: /\bpurg(e|es|ed|ing)\b/, reason: 'purge' },
-  { re: /\b(erase|drop|truncate|revoke|overwrite|shut ?down)\b/, reason: 'irreversible' },
+  { re: /\brestart(s|ed|ing)?\b|\breboot(s|ed|ing)?\b/, reason: 'restart' },
+  { re: /\bkill(s|ed|ing)?\b|\bpkill\b|\bkillall\b/, reason: 'kill' },
+  { re: /\bstop(s|ped|ping)?\s+(\S+\s+){0,3}?(service|services|container|containers|server|daemon)\b/, reason: 'stop service' },
+  { re: /\bshut ?down(s)?\b|\bpower ?off\b|\bhalt\b/, reason: 'shutdown' },
+  { re: /\bstop(s|ped|ping)?\b/, reason: 'stop' },
+  { re: /\b(erase|drop|truncate|revoke|overwrite)\b/, reason: 'irreversible' },
 ]
 
 export type GateVerdict = { requiresHumanGate: boolean; reason: string | null }
@@ -169,7 +177,7 @@ export function splitClauses(input: string): string[] {
     if (ch === '"' || ch === '\u201c') { quote = ch === '"' ? '"' : '\u201d'; buf += ch; continue }
     if (ch === ';' || ch === '\n') { out.push(buf); buf = ''; continue }
     const rest = s.slice(i).toLowerCase()
-    const m = /^(,?\s+and then\s+|,?\s+then\s+|,\s*and\s+|\s+and\s+(?=(go|goto|open|navigate|take|click|press|tap|run|fill|type|enter|set|audit|check|inspect|select|undo|start|submit|delete|remove|reset|promote|clear|publish|deploy)\b)|,\s+(?=(go|open|click|fill|type|run|audit)\b))/.exec(rest)
+    const m = /^(,?\s+and then\s+|,?\s+then\s+|,\s*and\s+|\s+and\s+(?=(go|goto|open|navigate|take|click|press|tap|run|fill|type|enter|set|audit|check|inspect|select|undo|start|submit|delete|remove|reset|promote|clear|publish|deploy|restart|kill|stop|shutdown|shut)\b)|,\s+(?=(go|open|click|fill|type|run|audit)\b))/.exec(rest)
     if (m) { out.push(buf); buf = ''; i += m[0].length - 1; continue }
     buf += ch
   }
@@ -503,7 +511,7 @@ export function sha256Hex(message: string): string {
 }
 
 export const SQUAD_GREETING =
-  'Autonomous UI Agent Squad online. I can navigate views, fill any text field, click safe buttons, and run live UX/UI audits across every screen. Irreversible or human-gated actions (Promote, Open GitHub PR, Clear History, Delete, Reset) always pause for your click.'
+  'Autonomous UI Agent Squad online. I can navigate views, fill any text field, click safe buttons, and run live UX/UI audits across every screen. Auto-Click starts OFF, and irreversible or human-gated actions (Promote, Open GitHub PR, Clear History, Delete, Reset, Restart, Kill, Stop, Shutdown) always pause for your click.'
 export const SQUAD_QUICK_CHIPS = [
   'Audit UX & UI on this page',
   'Go to Mirror and run pre-flight checks',

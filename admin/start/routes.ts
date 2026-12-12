@@ -32,6 +32,7 @@ import ZimController from '#controllers/zim_controller'
 import FraymusMirrorController from '#controllers/fraymus_mirror_controller'
 import FraymusSuiteController from '#controllers/fraymus_suite_controller'
 import router from '@adonisjs/core/services/router'
+import { middleware } from '#start/kernel'
 import transmit from '@adonisjs/transmit/services/main'
 import { documented } from '#start/openapi/documented'
 import {
@@ -380,8 +381,9 @@ router.get('/mirror', [FraymusMirrorController, 'panel'])
 router.get('/api/fraymus-suite/status', [FraymusSuiteController, 'status'])
 router.get('/api/mirror/status', [FraymusMirrorController, 'status'])
 router.get('/api/mirror/skills', [FraymusMirrorController, 'skills'])
-router.post('/api/mirror/grant', [FraymusMirrorController, 'grant'])
-router.post('/api/mirror/handoff', [FraymusMirrorController, 'handoff'])
+// grant and handoff mint signed approvals: they need the operator token (FRAYMUS_MIRROR_OPERATOR_TOKEN)
+router.post('/api/mirror/grant', [FraymusMirrorController, 'grant']).use(middleware.mirrorOperator())
+router.post('/api/mirror/handoff', [FraymusMirrorController, 'handoff']).use(middleware.mirrorOperator())
 router.post('/api/mirror/skills/:ns/:name', [FraymusMirrorController, 'invoke'])
 router.get('/api/mirror/receipts', [FraymusMirrorController, 'receipts'])
 // MCP Server Bridge (JSON-RPC 2.0): tools/list + tools/call over the mirror skills, signed grant enforced

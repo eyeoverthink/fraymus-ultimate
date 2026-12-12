@@ -1,12 +1,14 @@
 /**
  * Fraymus Ultimate: Autonomous UI Agent Squad drawer (@Navigator · @FormPilot · @ClickOps · @UXAuditor).
  * Offline: plans with offline-deterministic-planner-v1 (app/utils/agent_tools/ui_agent_squad.ts), no LLM, no network.
- * Human-gated clicks (Promote, Open GitHub PR, Clear History, Delete, Reset, ...) pause on a card that only a real
- * (isTrusted) click on Confirm can release, even with Auto-Click ON.
+ * Human-gated clicks (Promote, Open GitHub PR, Clear History, Delete, Reset, Restart, Kill, Stop, Shutdown, ...) pause
+ * on a card that only a real (isTrusted) click on Confirm can release, even with Auto-Click ON. Auto-Click defaults to
+ * OFF and is remembered for this tab session only.
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
 import '../../css/ui_agent_squad.css'
 import {
+  AUTO_CLICK_DEFAULT,
   FillUndoStack,
   PLANNER_VERSION,
   SQUAD_GREETING,
@@ -28,7 +30,8 @@ type Msg = { id: string; role: 'user' | 'squad'; text: string; at: string; agent
 const K_MSGS = 'uas:messages'
 const K_PENDING = 'uas:pending'
 const K_OPEN = 'uas:open'
-const K_AUTO = 'uas:autoClick'
+// v2 key + sessionStorage: an ON saved under the old default (localStorage 'uas:autoClick') no longer carries over
+const K_AUTO = 'uas:autoClick.v2'
 const K_UNDO = 'uas:undo'
 
 const nowIso = () => new Date().toISOString()
@@ -48,7 +51,7 @@ const undoStack = FillUndoStack.from(load(K_UNDO, []))
 
 export default function UiAgentSquad({ navigate = fullReloadNavigate }: { navigate?: SquadNavigate }) {
   const [open, setOpen] = useState<boolean>(() => load(K_OPEN, false))
-  const [autoClick, setAutoClick] = useState<boolean>(() => load(K_AUTO, true, localStorage))
+  const [autoClick, setAutoClick] = useState<boolean>(() => load(K_AUTO, AUTO_CLICK_DEFAULT))
   const [msgs, setMsgs] = useState<Msg[]>(() => load(K_MSGS, [] as Msg[]))
   const [input, setInput] = useState('')
   const [busy, setBusy] = useState(false)
@@ -58,7 +61,7 @@ export default function UiAgentSquad({ navigate = fullReloadNavigate }: { naviga
   autoRef.current = autoClick
 
   useEffect(() => save(K_OPEN, open), [open])
-  useEffect(() => save(K_AUTO, autoClick, localStorage), [autoClick])
+  useEffect(() => save(K_AUTO, autoClick), [autoClick])
   useEffect(() => { save(K_MSGS, msgs.slice(-60)); listRef.current?.scrollTo({ top: 1e9 }) }, [msgs])
 
   const push = useCallback((m: Omit<Msg, 'id' | 'at'>) => setMsgs((p) => [...p, { id: uid(), at: nowIso(), ...m }]), [])
