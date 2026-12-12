@@ -11,6 +11,10 @@
 #   Windows with the same token (see CHANGES-OUTPOST.md section 17)
 #   docker compose -f /opt/project-nomad/compose.yml -f compose.agent-tools.yml up -d admin searxng browse voice comfy_relay
 #
+# In-app Update: the updater sidecar only knows compose.yml, so by default pressing Update recreates admin WITHOUT this
+# overlay (no workspace mount, agent-tools env or Mirror token). The `updater` block at the bottom of this file opts the
+# sidecar in; see install/sidecar-updater/README.md.
+#
 # Neither SearXNG nor the page reader publishes a host port: only containers on the NOMAD Docker network (the admin)
 # can reach them. The page reader refuses private, loopback, link-local, Docker-network and cloud-metadata addresses,
 # checked after DNS and again after every redirect.
@@ -286,6 +290,16 @@ services:
       interval: 30s
       timeout: 5s
       retries: 3
+
+  # Opt-in for the in-app Update button (install/sidecar-updater/README.md). Merged into the updater service of compose.yml:
+  # the sidecar then reads this overlay (and the env_file httplab needs to load it), and keeps it when it recreates admin.
+  # Apply once with: docker compose -f /opt/project-nomad/compose.yml -f compose.agent-tools.yml up -d --no-deps updater
+  updater:
+    environment:
+      - NOMAD_EXTRA_COMPOSE_FILES=${NOMAD_OVERLAY_DIR:-/root/nomad-uncage}/compose.agent-tools.yml
+    volumes:
+      - ${NOMAD_OVERLAY_DIR:-/root/nomad-uncage}:${NOMAD_OVERLAY_DIR:-/root/nomad-uncage}:ro
+      - /opt/http-lab:/opt/http-lab:ro
 
 networks:
   # created when the mqtt service starts; AGENT_SANDBOX_NETWORK=fraymus_agent puts sandbox containers on it

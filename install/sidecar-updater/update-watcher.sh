@@ -9,6 +9,13 @@ LOG_FILE="${SHARED_DIR}/update-log"
 COMPOSE_FILE="/opt/project-nomad/compose.yml"
 COMPOSE_PROJECT_NAME="project-nomad"
 
+# Optional compose overlay files (opt-in; empty = stock behaviour, unchanged). Used by installs that run
+# compose.agent-tools.yml next to compose.yml, so an in-app update recreates admin WITH the overlay.
+# Colon-separated absolute paths, from NOMAD_EXTRA_COMPOSE_FILES (container env or /opt/project-nomad/.env), else the
+# extra entries of COMPOSE_FILE in that .env. The files must be readable inside this container (see README.md here).
+EXTRA_COMPOSE_FILES=()
+COMPOSE_ARGS=(-p "$COMPOSE_PROJECT_NAME" -f "$COMPOSE_FILE")
+
 log() {
     echo "[$(date '+%Y-%m-%d %H:%M:%S')] $1" | tee -a "$LOG_FILE"
 }
@@ -28,6 +35,66 @@ write_status() {
 EOF
 }
 
+# Value of NAME in a KEY=VALUE env file; read as text, never sourced.
+read_env_var() {
+    local name="$1" file="$2"
+    [ -r "$file" ] || return 0
+    grep -E "^[[:space:]]*(export[[:space:]]+)?${name}=" "$file" | tail -n 1 \
+        | sed -E "s/^[^=]*=//; s/^[[:space:]]+//; s/[[:space:]]+\$//; s/^\"(.*)\"\$/\1/; s/^'(.*)'\$/\1/"
+}
+
+# Fills EXTRA_COMPOSE_FILES / COMPOSE_ARGS. With nothing configured both keep the stock values.
+resolve_extra_compose_files() {
+    local env_file raw entry compose_dir
+    compose_dir="$(dirname "$COMPOSE_FILE")"
+    env_file="$compose_dir/.env"
+    EXTRA_COMPOSE_FILES=()
+    COMPOSE_ARGS=(-p "$COMPOSE_PROJECT_NAME" -f "$COMPOSE_FILE")
+
+    raw="${NOMAD_EXTRA_COMPOSE_FILES:-}"
+    [ -z "$raw" ] && raw="$(read_env_var NOMAD_EXTRA_COMPOSE_FILES "$env_file")"
+    if [ -z "$raw" ]; then
+        # Stopgap form: COMPOSE_FILE=/opt/project-nomad/compose.yml:/root/nomad-uncage/compose.agent-tools.yml in .env
+        raw="$(read_env_var COMPOSE_FILE "$env_file")"
+    fi
+    [ -z "$raw" ] && return 0
+
+    local IFS=':'
+    for entry in $raw; do
+        [ -z "$entry" ] && continue
+        case "$entry" in /*) ;; *) entry="$compose_dir/$entry" ;; esac
+        [ "$entry" = "$COMPOSE_FILE" ] && continue
+        EXTRA_COMPOSE_FILES+=("$entry")
+        COMPOSE_ARGS+=(-f "$entry")
+    done
+}
+
+# Overlay configured: every file must be readable here and the merged config must load, before anything is changed.
+preflight_overlay() {
+    local f
+    for f in "${EXTRA_COMPOSE_FILES[@]}"; do
+        if [ ! -r "$f" ]; then
+            log "ERROR: compose overlay '$f' is not readable inside the updater container (mount it, see install/sidecar-updater/README.md)"
+            return 1
+        fi
+    done
+    if ! docker compose "${COMPOSE_ARGS[@]}" config -q >> "$LOG_FILE" 2>&1; then
+        log "ERROR: compose.yml plus the overlay does not load (a file the overlay references may not be mounted here)"
+        return 1
+    fi
+}
+
+# The overlay may pin the admin image to a local name (pull_policy: never). After the release image is pulled under
+# its ghcr tag, give it that local name so the recreate runs the new release.
+retag_overlay_image() {
+    local base_ref overlay_ref
+    base_ref=$(docker compose -p "$COMPOSE_PROJECT_NAME" -f "$COMPOSE_FILE" config --format json 2>/dev/null | jq -r '.services.admin.image // empty')
+    overlay_ref=$(docker compose "${COMPOSE_ARGS[@]}" config --format json 2>/dev/null | jq -r '.services.admin.image // empty')
+    if [ -z "$base_ref" ] || [ -z "$overlay_ref" ] || [ "$base_ref" = "$overlay_ref" ]; then return 0; fi
+    log "Overlay pins the admin image to '$overlay_ref'; tagging $base_ref as that name..."
+    docker tag "$base_ref" "$overlay_ref" >> "$LOG_FILE" 2>&1
+}
+
 perform_update() {
     local target_tag="$1"
 
@@ -40,6 +107,15 @@ perform_update() {
     write_status "starting" 0 "System update initiated"
     log "System update initiated"
     sleep 1
+
+    resolve_extra_compose_files
+    if [ ${#EXTRA_COMPOSE_FILES[@]} -gt 0 ]; then
+        log "Compose overlay in use: ${EXTRA_COMPOSE_FILES[*]}"
+        if ! preflight_overlay; then
+            write_status "error" 0 "Compose overlay not usable - nothing was changed, check logs"
+            return 1
+        fi
+    fi
 
     # Apply target image tag to compose.yml before pulling
     log "Applying image tag '${target_tag}' to compose.yml..."
@@ -62,6 +138,11 @@ perform_update() {
     if docker compose -p "$COMPOSE_PROJECT_NAME" -f "$COMPOSE_FILE" pull >> "$LOG_FILE" 2>&1; then
         log "Successfully pulled latest images"
         write_status "pulled" 60 "Images pulled successfully"
+        if [ ${#EXTRA_COMPOSE_FILES[@]} -gt 0 ] && ! retag_overlay_image; then
+            log "ERROR: Failed to tag the pulled image for the compose overlay"
+            write_status "error" 0 "Failed to tag the image for the compose overlay - check logs"
+            return 1
+        fi
     else
         log "ERROR: Failed to pull images"
         write_status "error" 0 "Failed to pull Docker images - check logs"
@@ -86,15 +167,15 @@ perform_update() {
         
         # Stop the service
         log "  Stopping $service..."
-        docker compose -p "$COMPOSE_PROJECT_NAME" -f "$COMPOSE_FILE" stop "$service" >> "$LOG_FILE" 2>&1 || log "  WARNING: Failed to stop $service"
+        docker compose "${COMPOSE_ARGS[@]}" stop "$service" >> "$LOG_FILE" 2>&1 || log "  WARNING: Failed to stop $service"
         
         # Remove the container
         log "  Removing old $service container..."
-        docker compose -p "$COMPOSE_PROJECT_NAME" -f "$COMPOSE_FILE" rm -f "$service" >> "$LOG_FILE" 2>&1 || log "  WARNING: Failed to remove $service"
+        docker compose "${COMPOSE_ARGS[@]}" rm -f "$service" >> "$LOG_FILE" 2>&1 || log "  WARNING: Failed to remove $service"
         
         # Recreate and start with new image
         log "  Starting new $service container..."
-        if docker compose -p "$COMPOSE_PROJECT_NAME" -f "$COMPOSE_FILE" up -d --no-deps "$service" >> "$LOG_FILE" 2>&1; then
+        if docker compose "${COMPOSE_ARGS[@]}" up -d --no-deps "$service" >> "$LOG_FILE" 2>&1; then
             log "  ✓ Successfully recreated $service"
         else
             log "  ERROR: Failed to recreate $service"
@@ -210,6 +291,7 @@ cleanup() {
     exit 0
 }
 
+main() {
 trap cleanup SIGTERM SIGINT
 
 # Main watch loop
@@ -245,3 +327,9 @@ while true; do
     # Sleep before next check (1 second polling)
     sleep 1
 done
+}
+
+# Sourced by install/tests/update_watcher_test.sh without starting the loop.
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+    main
+fi
