@@ -1,7 +1,7 @@
-# fraymus-train: Phase 3 Training & Remote (TEMPLATE - not started on fraymus-home yet).
-# Unsloth (CUDA) for LoRA / QLoRA / GRPO / DPO + GGUF/FP8 export, and an opt-in Cloudflare Tunnel.
-#   docker compose --profile train up -d      # NVIDIA GPU + nvidia-container-toolkit
-#   docker compose --profile tunnel up -d     # needs CLOUDFLARE_TUNNEL_TOKEN in .env; put auth in front of anything exposed
+# fraymus-train: Phase 3 Training & Remote.
+# Unsloth (CUDA 12.8, Blackwell-ready) for LoRA / QLoRA / GRPO / DPO + GGUF/FP8 export, and an opt-in Cloudflare Tunnel.
+#   docker compose --profile train up -d      # NVIDIA GPU + nvidia-container-toolkit (image is ~38 GB)
+#   docker compose --profile tunnel up -d     # only after CLOUDFLARE_TUNNEL_TOKEN is in .env; put auth in front of anything exposed
 name: fraymus-train
 
 services:
@@ -13,11 +13,20 @@ services:
     environment:
       - TZ=${TZ:-UTC}
       - JUPYTER_PASSWORD=${UNSLOTH_JUPYTER_PASSWORD:?run ./prep.sh}
+      - UNSLOTH_STUDIO_PASSWORD=${UNSLOTH_STUDIO_PASSWORD:?run ./prep.sh}
     volumes:
       - ${TRAIN_WORK_DIR:-./data/work}:/workspace/work
       - ${TRAIN_MODELS_DIR:-./data/models}:/workspace/models
+      - ./data/cache:/workspace/.cache
     ports:
       - "${TRAIN_PRIVATE_BIND:-127.0.0.1}:${UNSLOTH_JUPYTER_PORT:-8888}:8888"
+      - "${TRAIN_PRIVATE_BIND:-127.0.0.1}:${UNSLOTH_STUDIO_HOST_PORT:-8000}:8000"
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/health', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 120s
     deploy:
       resources:
         reservations:
@@ -31,10 +40,12 @@ services:
     profiles: ["tunnel"]
     image: ${CLOUDFLARED_IMAGE:-cloudflare/cloudflared:latest}
     container_name: fraymus-cloudflared
-    restart: unless-stopped
+    # Gives up after 3 failed starts (e.g. no or bad token) instead of restart-looping.
+    restart: on-failure:3
     command: ["tunnel", "--no-autoupdate", "run"]
     environment:
-      - TUNNEL_TOKEN=${CLOUDFLARE_TUNNEL_TOKEN:?set CLOUDFLARE_TUNNEL_TOKEN in .env to use the tunnel profile}
+      # Optional so the train profile works without a tunnel; cloudflared refuses to run with an empty token.
+      - TUNNEL_TOKEN=${CLOUDFLARE_TUNNEL_TOKEN:-}
     extra_hosts:
       - "host.docker.internal:host-gateway"
     networks: [fraymus-train]

@@ -1,7 +1,13 @@
 import type { HttpContext } from '@adonisjs/core/http'
 import Docker from 'dockerode'
 import {
+  FRAYMUS_MEDIA_APPS,
+  FRAYMUS_MEDIA_CONTAINERS,
+  FRAYMUS_MEDIA_NETWORK,
   FRAYMUS_SPINE_APPS,
+  FRAYMUS_TRAIN_APPS,
+  FRAYMUS_TRAIN_CONTAINERS,
+  FRAYMUS_TRAIN_NETWORK,
   FRAYMUS_SPINE_CONTAINERS,
   FRAYMUS_SPINE_NETWORK,
   FRAYMUS_SUPPLY_APPS,
@@ -14,7 +20,8 @@ import {
 /**
  * Fraymus Ultimate: read-only status of the fraymus-supply compose stack (Gitea, Code-Server, Uptime Kuma,
  * FileBrowser, Excalidraw) and, under 'spine', the Phase 1 fraymus-spine stack (LiteLLM, pgvector, Crawl4AI,
- * Browserless) for the Fraymus Suite row and Supply Depot. It only lists containers by name; it never
+ * Browserless), plus 'media' (ComfyUI, Speaches, Blender/FFmpeg worker) and 'train' (Unsloth, cloudflared), for the
+ * Fraymus Suite row and Supply Depot. It only lists containers by name; it never
  * starts, stops or creates anything (the stack is owned by fraymus-supply/docker-compose.yml).
  *   GET /api/fraymus-suite/status
  */
@@ -48,7 +55,13 @@ export default class FraymusSuiteController {
         total: spineApps.length,
         apps: spineApps,
       }
-      return response.ok({ docker: true, network: FRAYMUS_SUPPLY_NETWORK, containers: FRAYMUS_SUPPLY_CONTAINERS, apps, spine })
+      const stack = (network: string, containers: string[], list: FraymusSuiteApp[]) => {
+        const rows = list.map(row)
+        return { network, containers, running: rows.filter((a) => a.running).length, total: rows.length, apps: rows }
+      }
+      const media = stack(FRAYMUS_MEDIA_NETWORK, FRAYMUS_MEDIA_CONTAINERS, FRAYMUS_MEDIA_APPS)
+      const train = stack(FRAYMUS_TRAIN_NETWORK, FRAYMUS_TRAIN_CONTAINERS, FRAYMUS_TRAIN_APPS)
+      return response.ok({ docker: true, network: FRAYMUS_SUPPLY_NETWORK, containers: FRAYMUS_SUPPLY_CONTAINERS, apps, spine, media, train })
     } catch (e: any) {
       return response.ok({ docker: false, network: FRAYMUS_SUPPLY_NETWORK, error: 'Docker not reachable', apps: [], spine: { network: FRAYMUS_SPINE_NETWORK, apps: [] } })
     }

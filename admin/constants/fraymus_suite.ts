@@ -4,7 +4,7 @@
 // seeded services would give the same containers two owners. Links are built from the browser's current
 // hostname + port at render time, so the same build works on fraymus-home, localhost, or any future host.
 
-export type FraymusSuiteCategory = 'core' | 'dev' | 'ops' | 'files' | 'design' | 'spine'
+export type FraymusSuiteCategory = 'core' | 'dev' | 'ops' | 'files' | 'design' | 'spine' | 'media' | 'train'
 
 export interface FraymusSuiteApp {
   id: string
@@ -34,6 +34,8 @@ export const FRAYMUS_SUITE_CATEGORY_LABELS: Record<FraymusSuiteCategory, string>
   files: 'Files',
   design: 'Design',
   spine: 'Core Agency Spine',
+  media: 'Creative Media',
+  train: 'Training & Remote',
 }
 
 export const FRAYMUS_CORE_APPS: FraymusSuiteApp[] = [
@@ -167,7 +169,26 @@ export const FRAYMUS_SPINE_APPS: FraymusSuiteApp[] = [
 
 export const FRAYMUS_SPINE_CONTAINERS: string[] = FRAYMUS_SPINE_APPS.map((a) => a.container!).filter(Boolean)
 
-export const FRAYMUS_SUITE_APPS: FraymusSuiteApp[] = [...FRAYMUS_CORE_APPS, ...FRAYMUS_SUPPLY_APPS, ...FRAYMUS_SPINE_APPS]
+
+// Phase 2 Creative Media (fraymus-media/) and Phase 3 Training & Remote (fraymus-train/) compose stacks.
+export const FRAYMUS_MEDIA_NETWORK = 'fraymus-media'
+export const FRAYMUS_TRAIN_NETWORK = 'fraymus-train'
+
+export const FRAYMUS_MEDIA_APPS: FraymusSuiteApp[] = [
+  { id: 'comfyui', name: 'ComfyUI', description: 'Local image/video diffusion (FLUX, Qwen-Image, Wan, LTX) on the GPU', category: 'media', port: 8188, container: 'fraymus-comfyui', poweredBy: 'ComfyUI', sourceRepo: 'https://github.com/comfyanonymous/ComfyUI', loginHint: 'Local only (bound to 127.0.0.1)', apiOnly: true },
+  { id: 'speaches', name: 'Speaches', description: 'Local STT (faster-whisper) and TTS (Kokoro), OpenAI-compatible audio API', category: 'media', port: 8010, container: 'fraymus-speaches', poweredBy: 'Speaches', sourceRepo: 'https://github.com/speaches-ai/speaches', loginHint: 'Bearer SPEACHES_API_KEY from fraymus-media/.env (localhost only)', apiOnly: true },
+  { id: 'media-worker', name: 'Blender + FFmpeg worker', description: 'Headless bpy exports (.glb/.obj) and ffmpeg muxing (.mp4/.wav); no network', category: 'media', container: 'fraymus-media-worker', poweredBy: 'Blender + FFmpeg', sourceRepo: 'https://www.blender.org', loginHint: 'docker exec only', apiOnly: true },
+]
+
+export const FRAYMUS_TRAIN_APPS: FraymusSuiteApp[] = [
+  { id: 'unsloth', name: 'Unsloth', description: 'CUDA LoRA / QLoRA / GRPO / DPO training and GGUF/FP8 export', category: 'train', port: 8000, container: 'fraymus-unsloth', poweredBy: 'Unsloth', sourceRepo: 'https://github.com/unslothai/unsloth', loginHint: 'Studio user unsloth / UNSLOTH_STUDIO_PASSWORD; Jupyter on 8888 (fraymus-train/.env, localhost only)', apiOnly: true },
+  { id: 'cloudflared', name: 'Cloudflare Tunnel', description: 'Opt-in remote HTTPS (only with CLOUDFLARE_TUNNEL_TOKEN)', category: 'train', container: 'fraymus-cloudflared', poweredBy: 'cloudflared', sourceRepo: 'https://github.com/cloudflare/cloudflared', loginHint: 'Not started without a tunnel token', apiOnly: true },
+]
+
+export const FRAYMUS_MEDIA_CONTAINERS: string[] = FRAYMUS_MEDIA_APPS.map((a) => a.container!).filter(Boolean)
+export const FRAYMUS_TRAIN_CONTAINERS: string[] = FRAYMUS_TRAIN_APPS.map((a) => a.container!).filter(Boolean)
+
+export const FRAYMUS_SUITE_APPS: FraymusSuiteApp[] = [...FRAYMUS_CORE_APPS, ...FRAYMUS_SUPPLY_APPS, ...FRAYMUS_SPINE_APPS, ...FRAYMUS_MEDIA_APPS, ...FRAYMUS_TRAIN_APPS]
 
 export type ContainerHealth = 'healthy' | 'unhealthy' | 'starting' | 'none'
 /** Docker health from a container Status string, e.g. "Up 5 minutes (healthy)". */

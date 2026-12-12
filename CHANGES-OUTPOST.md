@@ -507,3 +507,20 @@ MCP connection snippet. Tests: `tests/unit/mcp_bridge.spec.ts`.
 
 **fraymus-media/** and **fraymus-train/** (templates, not started): ComfyUI (gpu profile), Speaches faster-whisper +
 Kokoro (audio), Blender bpy + FFmpeg worker (worker); Unsloth CUDA (train) and opt-in cloudflared (tunnel).
+
+## 22. Phase 2 (fraymus-media) and Phase 3 (fraymus-train) brought up live
+
+**fraymus-media/**: ComfyUI (`yanwk/comfyui-boot:cu128-slim`, PyTorch 2.11 cu128, runs on RTX 50-series) on 127.0.0.1:8188
+with a healthcheck; the duplicate `--listen` default was removed. Speaches (faster-whisper + Kokoro) on 127.0.0.1:8010: its
+model cache is now owned by uid 1000 (`prep.sh`), and the healthcheck sends the API key (every route, `/health` included,
+needs it). The Blender/FFmpeg worker is now built locally from `worker/Dockerfile` (Debian bookworm: Blender 3.4 + numpy for
+the glTF exporter, FFmpeg 5.1) with `network_mode: none` and `/opt/fraymus/smoke_bpy.py` (exports .glb + .obj), instead of
+the desktop/VNC linuxserver image. `isolate.sh` fences fraymus_agent off from fraymus-media.
+
+**fraymus-train/**: Unsloth (`unsloth/unsloth:latest`, CUDA 12.8, torch 2.11 cu128) with Jupyter (127.0.0.1:8888) and
+Unsloth Studio (127.0.0.1:8000), both passwords generated into the mode-600 `.env` (`UNSLOTH_STUDIO_PASSWORD` added so the
+image does not print a generated one), HF/Triton cache persisted under `data/cache`, healthcheck on `/api/health`.
+`CLOUDFLARE_TUNNEL_TOKEN` is optional now (it was required, which broke `--profile train`); cloudflared uses
+`restart: on-failure:3`. `isolate.sh` fences fraymus_agent off from fraymus-train.
+
+**Fraymus Suite:** `FRAYMUS_MEDIA_APPS` / `FRAYMUS_TRAIN_APPS`; `GET /api/fraymus-suite/status` adds `media` and `train`.
