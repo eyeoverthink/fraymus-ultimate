@@ -459,3 +459,22 @@ port 18090 only, in-memory) and set `duet.ntfyTopic`. For a phone, publish it on
 
 API: `GET /api/duet/summary|messages|watchers`, `POST /api/duet/messages {text, task}`, `POST /api/duet/read`,
 `POST /api/duet/approvals/:id {decision, nonce}`, `POST /api/duet/jobs/:id/cancel`, `POST /api/duet/watchers/run?name=`.
+
+## 20. Fraymus Supply, the Fraymus Suite row, and the Fraymus Core branding pass
+
+**fraymus-supply/** (new): Gitea, Code-Server, Uptime Kuma, FileBrowser and Excalidraw as one compose stack on its own
+`fraymus-supply` bridge (ports 3000/2222, 8443, 3001, 8086, 8087). Secrets only from a gitignored mode-600 `.env`
+(`CODE_SERVER_PASSWORD` is required; `prep.sh` generates one without printing it); `data/` and `workspace/` are
+gitignored. Uptime Kuma's Docker socket is opt-in (`compose.docker-socket.yml`). `isolate.sh` adds a DOCKER-USER drop
+from the fraymus_agent sandbox subnet to the fraymus-supply subnet (covers published ports too).
+
+**Supply Depot / Command Center:** `constants/fraymus_suite.ts` registers the five tools (compose-managed, so not in
+the services table, which would give the same containers two owners) plus FRAYMUS Mirror and Maestro. A "Fraymus
+Supply" section in Supply Depot and a "Fraymus Suite" top row on the Command Center show them with live status from
+`GET /api/fraymus-suite/status` (read-only container listing by name) and links built from the current hostname.
+
+**Branding:** user-visible "NOMAD" referring to this system now reads "Fraymus Core"; the page title is Fraymus
+Ultimate. Kept on purpose: Project NOMAD attribution (legal, support, footer, sidebar), `NOMAD.md` (a file on disk),
+the NOMAD Score / community leaderboard (upstream's metric), and every internal identifier (container, database,
+volume and env names such as `nomad_admin`, `NOMAD_STORAGE_PATH`). Theme tokens `--fraymus-*` (bg, surface,
+surface-2, border, text, muted, accent, accent-strong, ok, warn) in `inertia/css/app.css` with light and dark values.

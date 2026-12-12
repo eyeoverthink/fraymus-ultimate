@@ -147,7 +147,7 @@ export default function SettingsPage(props: {
                     title="No GPU acceleration available"
                     message={`${
                       info.gpuHealth.gpuVendor === 'intel' ? 'An Intel' : 'A'
-                    } GPU is present, but NOMAD can only accelerate the AI Assistant on NVIDIA (CUDA) and AMD (ROCm) hardware. Inference will run on the CPU, so expect lower throughput than the hardware suggests.`}
+                    } GPU is present, but Fraymus Core can only accelerate the AI Assistant on NVIDIA (CUDA) and AMD (ROCm) hardware. Inference will run on the CPU, so expect lower throughput than the hardware suggests.`}
                     variant="bordered"
                   />
                 </div>

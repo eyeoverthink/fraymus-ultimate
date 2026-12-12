@@ -30,6 +30,7 @@ import CollectionUpdatesController from '#controllers/collection_updates_control
 import CreatorPacksController from '#controllers/creator_packs_controller'
 import ZimController from '#controllers/zim_controller'
 import FraymusMirrorController from '#controllers/fraymus_mirror_controller'
+import FraymusSuiteController from '#controllers/fraymus_suite_controller'
 import router from '@adonisjs/core/services/router'
 import transmit from '@adonisjs/transmit/services/main'
 import { documented } from '#start/openapi/documented'
@@ -374,6 +375,8 @@ router.get('/api/agent/shell-receipts', [AgentStatusController, 'shellReceipts']
 
 // FRAYMUS Unsloth Mirror (mirror, not copy; no Unsloth code copied): panel, skill dispatcher, OpenAI-compatible API
 router.get('/mirror', [FraymusMirrorController, 'panel'])
+// Fraymus Suite: read-only status of the fraymus-supply compose stack (Gitea, Code-Server, Uptime Kuma, FileBrowser, Excalidraw)
+router.get('/api/fraymus-suite/status', [FraymusSuiteController, 'status'])
 router.get('/api/mirror/status', [FraymusMirrorController, 'status'])
 router.get('/api/mirror/skills', [FraymusMirrorController, 'skills'])
 router.post('/api/mirror/grant', [FraymusMirrorController, 'grant'])

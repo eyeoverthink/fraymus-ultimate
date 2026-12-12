@@ -547,7 +547,7 @@ export default function KnowledgeBaseModal({
         confirmVariant="primary"
       >
         <p className="text-text-primary">
-          This will scan the NOMAD's storage directories for any new files and queue them for
+          This will scan Fraymus Core's storage directories for any new files and queue them for
           processing. This is useful if you've manually added files to the storage or want to ensure
           everything is up to date. This may cause a temporary increase in resource usage if new
           files are found and being processed. Are you sure you want to proceed?
@@ -636,7 +636,7 @@ export default function KnowledgeBaseModal({
                       {aiAssistantName} Knowledge Base Integration
                     </p>
                     <p className="text-sm text-desert-stone">
-                      When you upload documents to your Knowledge Base, NOMAD processes and embeds
+                      When you upload documents to your Knowledge Base, Fraymus Core processes and embeds
                       the content, making it directly accessible to {aiAssistantName}. This allows{' '}
                       {aiAssistantName} to reference your specific documents during conversations,
                       providing more accurate and personalized responses based on your uploaded
@@ -653,10 +653,10 @@ export default function KnowledgeBaseModal({
                       Enhanced Document Processing with OCR
                     </p>
                     <p className="text-sm text-desert-stone">
-                      NOMAD includes built-in Optical Character Recognition (OCR) capabilities,
+                      Fraymus Core includes built-in Optical Character Recognition (OCR) capabilities,
                       allowing it to extract text from image-based documents such as scanned PDFs or
                       photos. This means that even if your documents are not in a standard text
-                      format, NOMAD can still process and embed their content for AI access.
+                      format, Fraymus Core can still process and embed their content for AI access.
                     </p>
                   </div>
                 </div>
@@ -669,7 +669,7 @@ export default function KnowledgeBaseModal({
                       Information Library Integration
                     </p>
                     <p className="text-sm text-desert-stone">
-                      NOMAD will automatically discover and extract any content you save to your
+                      Fraymus Core will automatically discover and extract any content you save to your
                       Information Library (if installed), making it instantly available to{' '}
                       {aiAssistantName} without any extra steps.
                     </p>
@@ -991,7 +991,7 @@ export default function KnowledgeBaseModal({
                     if (record.bucket === 'admin_docs') {
                       return (
                         <div className="flex justify-end">
-                          <span className="text-sm text-text-muted italic">Managed by NOMAD</span>
+                          <span className="text-sm text-text-muted italic">Managed by Fraymus Core</span>
                         </div>
                       )
                     }
@@ -1138,7 +1138,7 @@ export default function KnowledgeBaseModal({
                 {' '}
                 {storedFiles.length} file{storedFiles.length === 1 ? '' : 's'}
               </strong>
-              . For each file, NOMAD will delete the existing embeddings from Qdrant and queue a
+              . For each file, Fraymus Core will delete the existing embeddings from Qdrant and queue a
               fresh embedding job using the current chunking and embedding model.
             </p>
             <div className="rounded border border-border-subtle bg-surface-secondary p-3">

@@ -184,7 +184,7 @@ export default function Duet() {
           <header className="border-b border-desert-green p-3">
             <h2 className="text-xl font-bold text-desert-green">Duet</h2>
             <p className="text-sm text-text-secondary">
-              NOMAD writes here first when something needs you, runs jobs in the background, and
+              Fraymus Core writes here first when something needs you, runs jobs in the background, and
               asks before anything high-stakes.
             </p>
           </header>

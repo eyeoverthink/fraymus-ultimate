@@ -1,0 +1,8 @@
+# Opt-in: let Uptime Kuma monitor local Docker containers. Stays on the fraymus-supply bridge only.
+# Note: a :ro socket mount is still full Docker API access; enable only if you want container monitors.
+#   docker compose -f docker-compose.yml -f compose.docker-socket.yml up -d
+services:
+  uptime-kuma:
+    volumes:
+      - ./data/uptime-kuma:/app/data
+      - /var/run/docker.sock:/var/run/docker.sock:ro

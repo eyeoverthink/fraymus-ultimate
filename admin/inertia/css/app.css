@@ -223,3 +223,80 @@ body {
 .themed-scrollbar:focus::-webkit-scrollbar-thumb:hover {
   background-color: var(--color-text-muted);
 }
+
+/* ── Fraymus Ultimate: Fraymus Core theme tokens (light + dark) ─────────────────────────────── */
+:root {
+  --fraymus-bg: #f7eedc;
+  --fraymus-surface: #ffffff;
+  --fraymus-surface-2: #f6f6f4;
+  --fraymus-border: #d4d4c8;
+  --fraymus-text: #111827;
+  --fraymus-muted: #63635e;
+  --fraymus-accent: #424420;
+  --fraymus-accent-strong: #2a2a15;
+  --fraymus-accent-contrast: #ffffff;
+  --fraymus-ok: #3f7a3a;
+  --fraymus-warn: #a84a12;
+  --fraymus-radius: 0.5rem;
+  --fraymus-shadow: 0 1px 2px rgb(0 0 0 / 0.06), 0 1px 3px rgb(0 0 0 / 0.08);
+}
+
+[data-theme="dark"] {
+  --fraymus-bg: #1c1b16;
+  --fraymus-surface: #2a2918;
+  --fraymus-surface-2: #353420;
+  --fraymus-border: #424420;
+  --fraymus-text: #f7eedc;
+  --fraymus-muted: #afafa5;
+  --fraymus-accent: #babaaa;
+  --fraymus-accent-strong: #e8dfc8;
+  --fraymus-accent-contrast: #1c1b16;
+  --fraymus-ok: #8fc47f;
+  --fraymus-warn: #e69556;
+  --fraymus-shadow: 0 1px 2px rgb(0 0 0 / 0.4), 0 1px 3px rgb(0 0 0 / 0.5);
+}
+
+.fraymus-muted { color: var(--fraymus-muted); }
+
+.fraymus-suite__header { color: var(--fraymus-text); }
+
+.fraymus-card {
+  background: var(--fraymus-surface);
+  color: var(--fraymus-text);
+  border: 1px solid var(--fraymus-border);
+  border-radius: var(--fraymus-radius);
+  box-shadow: var(--fraymus-shadow);
+  padding: 1rem;
+  transition: border-color 0.15s ease, background-color 0.15s ease, transform 0.15s ease;
+}
+.fraymus-card:hover {
+  border-color: var(--fraymus-accent);
+  background: var(--fraymus-surface-2);
+  transform: translateY(-1px);
+}
+.fraymus-card__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.5rem;
+  height: 2.5rem;
+  border-radius: var(--fraymus-radius);
+  background: var(--fraymus-accent);
+  color: var(--fraymus-accent-contrast);
+}
+
+.fraymus-pill {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 9999px;
+  padding: 0.125rem 0.5rem;
+  font-size: 0.7rem;
+  font-weight: 600;
+  border: 1px solid var(--fraymus-border);
+  color: var(--fraymus-muted);
+  background: var(--fraymus-surface-2);
+  white-space: nowrap;
+}
+.fraymus-pill--ok { color: var(--fraymus-ok); border-color: currentColor; }
+.fraymus-pill--warn { color: var(--fraymus-warn); border-color: currentColor; }
+

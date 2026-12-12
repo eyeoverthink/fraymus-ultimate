@@ -29,7 +29,7 @@ export default function DuetBadge() {
           'Notification' in window &&
           Notification.permission === 'granted'
         ) {
-          new Notification('NOMAD Duet', { body: j.last?.text ?? 'New message', tag: 'nomad-duet' })
+          new Notification('Fraymus Duet', { body: j.last?.text ?? 'New message', tag: 'nomad-duet' })
         }
         prev.current = j.unread
       } catch {
@@ -49,7 +49,7 @@ export default function DuetBadge() {
     <Link
       href="/duet"
       className="absolute right-4 top-4 flex items-center gap-2 rounded-full border border-desert-green px-3 py-1 text-sm text-desert-green bg-desert"
-      title="Duet: messages NOMAD started"
+      title="Duet: messages Fraymus Core started"
     >
       Duet
       {n > 0 && (

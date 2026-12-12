@@ -497,7 +497,7 @@ export default function ModelsPage(props: {
                     updateSettingMutation.mutate({ key: 'ai.unloadSharedModels', value: newVal })
                   }}
                   label="Unload other models on the remote server"
-                  description="When you switch chat models, NOMAD can unload every other model on the AI server to free memory. On a server other apps share, that unloads their models too. Leave this off unless NOMAD is the only user of that server."
+                  description="When you switch chat models, Fraymus Core can unload every other model on the AI server to free memory. On a server other apps share, that unloads their models too. Leave this off unless Fraymus Core is the only user of that server."
                 />
               )}
               {remoteOllamaUrl && (
@@ -511,14 +511,14 @@ export default function ModelsPage(props: {
                         value: newVal ? 'auto' : 'chat',
                       })
                     }}
-                    label="Make search vectors on NOMAD's own AI container"
-                    description="Document search turns each question into a vector with a small search model. On a shared AI server that request waits behind other apps and can push their chat model out of memory. When NOMAD's own AI container has the same search model and gives the same vectors, it does this on its CPU instead (a search question takes milliseconds there)."
+                    label="Make search vectors on Fraymus Core's own AI container"
+                    description="Document search turns each question into a vector with a small search model. On a shared AI server that request waits behind other apps and can push their chat model out of memory. When Fraymus Core's own AI container has the same search model and gives the same vectors, it does this on its CPU instead (a search question takes milliseconds there)."
                   />
                   {props.models.settings.embedRoute && (
                     <p className="mt-1 text-xs text-text-secondary">
                       Now:{' '}
                       {props.models.settings.embedRoute.where === 'own'
-                        ? "NOMAD's own AI container (CPU)"
+                        ? "Fraymus Core's own AI container (CPU)"
                         : 'the chat server'}
                       . {props.models.settings.embedRoute.reason}
                     </p>

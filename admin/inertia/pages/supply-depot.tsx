@@ -46,6 +46,7 @@ import { getSupplyDepotDocLink } from '../../constants/supply_depot_docs'
 import api from '~/lib/api'
 import { toTitleCase } from '../../app/utils/misc'
 import { SERVICE_NAMES } from '../../constants/service_names'
+import { FraymusSupplySection } from '~/components/FraymusSuite'
 
 function extractTag(containerImage: string): string {
   if (!containerImage) return ''
@@ -464,6 +465,9 @@ export default function SupplyDepotPage(props: { system: { services: ServiceSlim
           {/* Bottom accent bar */}
           <div className="h-1 bg-desert-green" />
         </div>
+
+        {/* Fraymus Supply: the compose-managed fraymus-supply stack */}
+        <FraymusSupplySection />
 
         {/* App cards */}
         {filteredServices.length === 0 ? (
