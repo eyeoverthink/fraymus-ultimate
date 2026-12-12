@@ -4,8 +4,9 @@
  *   GET  /mirror                         the 3-surface panel (endpoint bar, command canvas, telemetry drawer)
  *   GET  /api/mirror/status              active model, backend CONNECTED / NOT CONNECTED, train queue, chain state
  *   GET  /api/mirror/skills              the 12 skill namespaces and their required scopes
- *   POST /api/mirror/grant               operator approval: a signed PermissionGrant for the chosen scopes
- *   POST /api/mirror/handoff             operator approval: a signed SVA handoff for one code run
+ *   POST /api/mirror/grant               operator approval: a signed PermissionGrant for the chosen scopes (operator token)
+ *   POST /api/mirror/handoff             operator approval: a signed SVA handoff for one code run (operator token)
+ *   grant + handoff require FRAYMUS_MIRROR_ADMIN_TOKEN (Authorization: Bearer or x-fraymus-admin-token); see operator_auth.ts
  *   POST /api/mirror/skills/:ns/:name    invoke a skill through the ToolDispatcher ({ grant, input, correlationId })
  *   GET  /api/mirror/receipts            receipt feed + chain verification
  *   POST /api/mirror/mcp                 MCP Server Bridge (JSON-RPC 2.0; grant via _meta or x-fraymus-grant header)
@@ -16,6 +17,7 @@ import { Readable } from 'node:stream'
 import { createMirror, realDeps, type Mirror } from '../utils/fraymus_mirror/index.js'
 import { MIRROR_PANEL_HTML } from '../utils/fraymus_mirror/panel.js'
 import { McpBridge, parseGrant } from '../utils/fraymus_mirror/mcp_bridge.js'
+import { denyUnlessOperator } from '../utils/fraymus_mirror/operator_auth.js'
 
 /** Adds the Autonomous UI Agent Squad drawer (its own Vite entry and scoped CSS) to the Mirror panel; the panel still serves if it fails. */
 async function withUiSquad(html: string): Promise<string> {
@@ -68,13 +70,18 @@ export default class FraymusMirrorController {
     return (await mirror()).dispatcher.list()
   }
 
-  async grant({ request }: HttpContext) {
+  async grant(ctx: HttpContext) {
+    const denied = denyUnlessOperator(ctx)
+    if (denied) return denied
+    const { request } = ctx
     const scopes = request.input('scopes')
     return (await mirror()).issueGrant(Array.isArray(scopes) ? scopes.map(String) : [])
   }
 
-  async handoff({ request }: HttpContext) {
-    const b = request.body()
+  async handoff(ctx: HttpContext) {
+    const denied = denyUnlessOperator(ctx)
+    if (denied) return denied
+    const b = ctx.request.body()
     return (await mirror()).sva.sign({ lang: b.lang, code: b.code, permissions: b.permissions, approved: b.approved === true, approver: b.approver })
   }
 

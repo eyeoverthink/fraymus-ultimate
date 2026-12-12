@@ -76,4 +76,16 @@ export default await Env.create(new URL('../', import.meta.url), {
   */
   CREATOR_PACKS_APP_KEY: Env.schema.string.optional(),
   CREATOR_PACKS_WORKER_BASE: Env.schema.string.optional(),
+
+  /*
+  |----------------------------------------------------------
+  | Security: Mirror operator token and CORS allowlist
+  |----------------------------------------------------------
+  | FRAYMUS_MIRROR_ADMIN_TOKEN (>= 16 chars) is required to mint Mirror
+  | PermissionGrants and SVA handoffs; unset = minting disabled (503).
+  | CORS_ALLOWED_ORIGINS is a comma-separated list of extra origins allowed
+  | to call the API cross-origin; unset = same-origin only.
+  */
+  FRAYMUS_MIRROR_ADMIN_TOKEN: Env.schema.string.optional(),
+  CORS_ALLOWED_ORIGINS: Env.schema.string.optional(),
 })
