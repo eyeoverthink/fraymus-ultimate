@@ -24,6 +24,9 @@ Load @fraymus-suite for the full map. In short, on fraymus-home:
   Browserless, and **Hindsight** (`fraymus-memory`) shared long-term memory.
 - **Creative Media** (`fraymus-media`): ComfyUI on the RTX 5070, Speaches (Whisper STT + Kokoro TTS), offline Blender bpy + FFmpeg worker.
 - **Training & Remote** (`fraymus-train`): Unsloth CUDA (Studio :8000, Jupyter :8888), optional Cloudflare tunnel.
+- **ECS Registry** (`/api/ecs/*` in the admin): entities composed from 15 atomic components and 7 stackable blueprints
+  (@Photographer, @UXAuditor, @DatasetHarvester, @WorkflowOperator, @DeepResearcher, @VisualRemixer, @OuroborosBuilder). Every
+  entity carries `comp.gate`; its actions need a Mirror grant (plus a UI confirmation if outward/destructive) and are receipted. Dry-run only.
 
 ## Shared memory (Hindsight, bank `fraymus`)
 Your admin-side MCP tools `mcp__hindsight__recall`, `mcp__hindsight__reflect` and `mcp__hindsight__retain` (plus read-only
