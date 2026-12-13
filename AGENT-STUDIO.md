@@ -2,8 +2,9 @@
 
 The strongest first product is a private production workspace: turn a brief into a sourced script,
 an editable shot list, a short preview and a tested project, with the operator deciding what leaves
-the machine. The current implementation covers agent jobs and short exports. It is not a timeline
-editor, a provider subscription, or a multi-user authorization system.
+the machine. The admin overlay covers agent jobs and short exports. The separate
+[Ouroboros workspace](fraymus-ouroboros/README.md) includes a local shot timeline, export ledger
+and isolated coding tasks. These are single-operator applications, not provider subscriptions.
 
 ## Try it
 
@@ -85,10 +86,28 @@ configuration remains independent. Do not expose the single shared thread to unt
   must emit a multi-frame H.264 MP4 ≤64 MiB listed under `videos`, `gifs` or `images` in history
   and downloadable via `/view`. Polling stops after 15 minutes; cancellation does not interrupt
   other ComfyUI jobs or delete output on that server. No model weights or graph are bundled.
-- Keep the two paths distinct: generated MP4 shots cannot yet be re-edited in `render_video`.
-  For title cards and captions the existing `video-creation` sandbox skill remains separate.
+- Admin `render_video` remains image-only. To edit a generated MP4, save it locally and use
+  **Import** on a shot in [Ouroboros](fraymus-ouroboros/README.md). Its separate CPU renderer
+  supports moving or held frames, source in-points, camera keyframes, captions and a WAV track.
+  This is a manual handoff; the two applications do not share projects or permissions.
 
 ## Competitive priorities
+
+The following are release goals. Current local coverage and remaining gates:
+
+- **Reproducibility:** Ouroboros pins parent, source and script IDs before approval and records
+  input/output hashes and encoder versions. Tests cover coordinator restart during an export,
+  one budget charge, and denial without dispatch. Still needed: transfer graph/model provenance
+  from generation, reconcile remote effects, and bring equivalent recovery to admin.
+- **Editing:** Run a selected-shot retake and compare versions in the browser. Measure the
+  dispatch-to-playable time, failures and reuse on representative 12 GB hardware. Reusing
+  references is not automatic character or style consistency across generations.
+- **Software:** Parallel local clones now have independent commits, diffs and check receipts.
+  Review them in Code. No PR publisher is wired; require a separate approval tied to the
+  reviewed commit if one is added.
+- **Routing:** Local two-turn fixtures check a tool call and answer before comparing latency.
+  Next: repeat with real projects, opt-in gateway trials, metered costs, intervention rates
+  and memory limits. No paid fallback.
 
 1. **First: make results reproducible.** Store immutable project manifests with asset hashes,
    graph/model versions, prompts, seeds, shot order, voice and outputs. Add a job ledger with

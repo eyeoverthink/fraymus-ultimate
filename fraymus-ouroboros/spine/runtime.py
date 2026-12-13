@@ -79,6 +79,22 @@ def charge(db, project):
         raise ValueError("Project action budget reached")
 
 
+def render_context(db, project, board):
+    """Freeze dependencies before approval, including branches off older edits."""
+    parent = board.get("parent")
+    if parent is not None:
+        row = db.execute("SELECT body FROM records WHERE project=? AND kind='version' AND id=?",
+                         (project, tools.bounded(parent, 64))).fetchone()
+        if not row:
+            raise ValueError("Unknown storyboard version for this project")
+        original = loads(row[0])
+        return dict(parent=parent, sources=original["sources"], scripts=original["scripts"])
+    previous = records(db, project, "version", 1)
+    return dict(parent=previous[0]["id"] if previous and "parent" not in board else None,
+                sources=[r["id"] for r in records(db, project, "source")],
+                scripts=[r["id"] for r in records(db, project, "script", 1)])
+
+
 class Runtime:
     def __init__(self, data, repo=None):
         self.data = Path(data).resolve()
@@ -171,19 +187,22 @@ class Runtime:
         tools.eligible(profile, mode)
         direct = data.get("tool") or ""
         text = tools.bounded(data.get("text") or direct, 8000)
-        model = data.get("model") or routing.choose(profile, self.data / "ranking.json")
+        model = data.get("model") or ""
         args = data.get("args", {})
         if not isinstance(direct, str) or not isinstance(args, dict) or not isinstance(model, str):
             raise ValueError("Invalid job parameters")
-        if not direct and model not in inference.models():
-            raise ValueError("Choose a local model for chat; direct tools can run without one.")
         spec = dict(text=text, profile=profile, mode=mode, model=model, tool=direct, args=args)
         if len(dump(spec)) > 64000:
             raise ValueError("Job too large")
         request = tools.bounded(data.get("key", uid()), 128)
         signature = digest(spec)
+        # Key retries by the operator's request, not a changing Auto selection.
+        needs_model = not direct or direct == "consult"
+        selected = (model or routing.choose(profile, self.data / "ranking.json")) if needs_model else ""
+        installed = inference.models() if needs_model else {}
         job = dict(**spec, id=uid(), project=project, created=int(time.time()*1000),
-                   status="queued", steps=[], reply="", modelDigest=inference.models().get(model))
+                   status="queued", steps=[], reply="", modelDigest=installed.get(selected))
+        job["model"] = selected
         with self.tx() as bus:
             db = bus.db
             project_for(db, owner, project)
@@ -192,6 +211,8 @@ class Runtime:
                 if signature != prior["signature"]:
                     raise ValueError("Idempotency key already used with different input")
                 return prior["id"]
+            if needs_model and selected not in installed:
+                raise ValueError("Choose a local model for chat; direct tools can run without one.")
             db.execute("INSERT INTO jobs VALUES(?,?,?,?,?)", (job["id"], project, request, signature, dump(job)))
             save(bus, job, "submitted")
         self.schedule(project, job["id"])
@@ -251,6 +272,8 @@ class Runtime:
                     self.active.pop(job_id, None)
 
     def plan(self, job):
+        if job["modelDigest"] and inference.models().get(job["model"]) != job["modelDigest"]:
+            raise ValueError("Local model changed or unavailable. Review and resubmit with an installed model.")
         if job["tool"]:
             return {"tool": job["tool"], "args": job["args"]}
         project = job["project"]
@@ -315,6 +338,8 @@ class Runtime:
             if rule == "deny":
                 stop(bus, job, "denied", "Not permitted by this profile or mode.")
                 return False
+            if name == "render_video" and "context" not in action:
+                action["context"] = render_context(bus.db, project, args)
             if rule == "ask" and action["status"] != "running":
                 if not action.get("approved"):
                     action.update(status="approval", expires=time.time()+APPROVAL_TTL)
@@ -333,7 +358,11 @@ class Runtime:
             result = self.invoke(project, job, action, cancelled)
             if len(dump(result)) > 600000:
                 raise ValueError("Tool result exceeds the receipt size limit")
-            failed = False
+            failed = ((name == "test" and not result.get("ok"))
+                      or (name == "landing_page" and not result.get("tests", {}).get("ok"))
+                      or (name == "run_process" and result.get("exit") != 0))
+            if failed:
+                result["error"] = f"{name} checks failed. See the Code receipt."
         except Exception as exc:
             result = {"error": str(exc)[:1200] or type(exc).__name__}
             failed = True
@@ -361,6 +390,8 @@ class Runtime:
     def invoke(self, project, job, action, cancelled):
         name, args = action["tool"], action["args"]
         root = self.data / project
+        if name == "consult" and inference.models().get(job["model"]) != job["modelDigest"]:
+            raise ValueError("Local model changed since approval was requested.")
         if name == "render_video":
             with self.encoding:
                 if cancelled():
@@ -372,7 +403,7 @@ class Runtime:
                 scripts = records(bus.db, project, "script", 1)
                 if name == "project_info":
                     versions = records(bus.db, project, "version", 1)
-                    return {"assets": self.assets(project), "board": versions[0]["board"] if versions else None,
+                    return {"assets": self.assets(project), "board": dict(versions[0]["board"], parent=versions[0]["id"]) if versions else None,
                             "sources": [s["id"] for s in sources]}
                 if name == "read_sources":
                     return dict(sources=sources[:10], scripts=scripts)
@@ -402,10 +433,8 @@ class Runtime:
             kind = "script" if name == "save_script" else "source"
             action["record"] = record(db, project, kind, result)
         if name == "render_video":
-            previous = records(db, project, "version", 1)
             manifest = dict(board=action["args"], output=result, step=action["id"],
-                            parent=previous[0]["id"] if previous else None, job=job["id"],
+                            **action["context"], job=job["id"],
                             model=job["model"] if not job["tool"] else None, modelDigest=job["modelDigest"],
-                            sources=[r["id"] for r in records(db, project, "source")],
-                            scripts=[r["id"] for r in records(db, project, "script", 1)])
+                            profile=job["profile"], mode=job["mode"], approved=action.get("approved"))
             action["record"] = record(db, project, "version", manifest)

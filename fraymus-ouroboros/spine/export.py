@@ -42,18 +42,25 @@ def export(root, step, board, cancelled):
     folder = root.resolve() / "exports" / step
     folder.mkdir(parents=True, exist_ok=True)
     request = folder / "board.json"
-    if not request.exists():
-        staging = request.with_suffix(".tmp")
-        staging.write_text(dump(board), "utf8")
-        os.replace(staging, request)
-    if request.read_text("utf8") != dump(board):
-        raise ValueError("Export manifest mismatch")
-    with (folder / "worker.log").open("ab") as log:
-        proc = subprocess.Popen([sys.executable, "-m", "spine.export", str(folder)],
-                                cwd=Path(__file__).resolve().parents[1], stdin=subprocess.DEVNULL,
-                                stdout=log, stderr=subprocess.STDOUT,
-                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-                                start_new_session=os.name != "nt")
+    with closing(sqlite3.connect(folder / "effect.db")) as db:
+        db.execute("begin immediate")
+        db.execute("create table if not exists receipt(status text, result text)")
+        existing = db.execute("select status from receipt").fetchone()
+        if not request.exists() and not existing:
+            staging = request.with_suffix(".tmp")
+            staging.write_text(dump(board), "utf8")
+            os.replace(staging, request)
+        if not request.exists() or request.read_text("utf8") != dump(board):
+            raise ValueError("Export manifest mismatch")
+        db.commit()
+    proc = None
+    if not existing:
+        with (folder / "worker.log").open("ab") as log:
+            proc = subprocess.Popen([sys.executable, "-m", "spine.export", str(folder)],
+                                    cwd=Path(__file__).resolve().parents[1], stdin=subprocess.DEVNULL,
+                                    stdout=log, stderr=subprocess.STDOUT,
+                                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                                    start_new_session=os.name != "nt")
     deadline = time.monotonic() + 900
     while time.monotonic() < deadline:
         if cancelled():
@@ -65,12 +72,13 @@ def export(root, step, board, cancelled):
             row = None
         if row and row[0] != "running":
             result = json.loads(row[1])
-            proc.wait(timeout=10)
+            if proc:
+                proc.wait(timeout=10)
             if row[0] != "done":
                 raise ValueError(result["error"])
             return result
-        if proc.poll() and not row:
-            raise ValueError("Encoder failed to start. See export worker.log")
+        if proc and proc.poll():
+            raise ValueError("Encoder exited without a final receipt. Review worker.log before retrying.")
         time.sleep(.25)
     (folder / "cancel").touch()
     raise ValueError("Export outcome uncertain. Review the receipt before resubmitting.")

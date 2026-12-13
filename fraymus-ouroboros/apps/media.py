@@ -10,6 +10,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
 from typing import Callable
 
 from PIL import Image, ImageDraw, ImageFont
@@ -38,10 +39,13 @@ def run(argv, cancelled: Callable[[], bool], timeout=120):
     with tempfile.TemporaryFile() as out:
         proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        deadline = time.monotonic() + timeout
         try:
             while proc.poll() is None:
                 require(not cancelled(), "Cancelled")
-                require(out.tell() < 4_000_000, "Encoder log overflow")
+                require(time.monotonic() < deadline, "Encoder timed out")
+                require(os.fstat(out.fileno()).st_size < 4_000_000, "Encoder log overflow")
+                time.sleep(.04)
             out.seek(0)
             log = out.read().decode("utf8", "replace")
             require(proc.returncode == 0, f"Encoder failed: {log[-800:]}")
@@ -53,14 +57,16 @@ def run(argv, cancelled: Callable[[], bool], timeout=120):
 
 
 def probe(path: Path) -> dict:
+    require(path.stat().st_size <= 64 * 1024**2, "MP4 exceeds 64 MiB")
     raw = subprocess.check_output(
-        ["ffprobe", "-v", "error", "-show_streams", "-show_format", "-of", "json", str(path)],
+        ["ffprobe", "-v", "error", "-count_frames", "-show_streams", "-show_format", "-of", "json", str(path)],
         timeout=30,
     )
     data = json.loads(raw)
-    video = next(s for s in data["streams"] if s["codec_type"] == "video")
+    video = next((s for s in data["streams"] if s["codec_type"] == "video"), None)
+    require(video, "Source shorter than trim + shot duration or missing video")
     audio = next((s for s in data["streams"] if s["codec_type"] == "audio"), None)
-    frames = int(video.get("nb_frames") or round(float(video["duration"]) * FPS))
+    frames = int(video["nb_read_frames"])
     return {
         "width": int(video["width"]),
         "height": int(video["height"]),
@@ -75,11 +81,32 @@ def probe(path: Path) -> dict:
 def publish(assets: Path, data: bytes, ext: str) -> str:
     name = sha(data) + ext
     target = assets / name
-    if not target.exists():
-        tmp = target.with_suffix(target.suffix + ".part")
-        tmp.write_bytes(data)
-        os.replace(tmp, target)
+    if not valid_blob(assets, name, ext):
+        with tempfile.NamedTemporaryFile(dir=assets, delete=False) as tmp:
+            tmp.write(data)
+        os.replace(tmp.name, target)
     return name
+
+
+def valid_blob(assets, name, ext):
+    if not isinstance(name, str) or not re.fullmatch(r"[a-f0-9]{64}" + re.escape(ext), name):
+        return False
+    file = assets / name
+    return (file.is_file() and not file.is_symlink() and file.stat().st_size <= 64 * 1024**2
+            and sha(file.read_bytes()) == file.stem)
+
+
+def asset_hash(assets, name, audio=False):
+    require(isinstance(name, str) and NAME.fullmatch(name), "Invalid asset basename")
+    file = assets / name
+    require((file.suffix.lower() == ".wav") == audio, "Select a WAV track or a visual shot asset")
+    require(file.is_file() and not file.is_symlink() and file.resolve().parent == assets,
+            "Missing project asset")
+    require(0 < file.stat().st_size <= 64 * 1024**2, "Invalid asset size")
+    value = sha(file.read_bytes())
+    if re.fullmatch(r"[a-f0-9]{64}", file.stem):
+        require(value == file.stem, "Project asset hash mismatch")
+    return value
 
 
 def font(size: int):
@@ -90,7 +117,7 @@ def font(size: int):
     ):
         if Path(path).exists():
             return ImageFont.truetype(path, size)
-    return ImageFont.load_default()
+    return ImageFont.load_default(size=size)
 
 
 def paint(prompt: str, seed: int, size: tuple[int, int]) -> Image.Image:
@@ -154,25 +181,40 @@ def paint(prompt: str, seed: int, size: tuple[int, int]) -> Image.Image:
     return img
 
 
-def crop_frame(base: Image.Image, move: str, t: float, out: tuple[int, int]) -> Image.Image:
-    bw, bh = base.size
-    ow, oh = out
-    scale = 1.18 if move in ("push", "pull") else 1.12
-    cw, ch = int(ow * scale), int(oh * scale)
-    cx, cy = bw // 2, bh // 2
-    if move == "push":
-        s = 1.0 + 0.12 * t
-        cw, ch = int(cw / s), int(ch / s)
-    elif move == "pull":
-        s = 1.12 - 0.12 * t
-        cw, ch = int(cw / s), int(ch / s)
-    elif move == "pan-left":
-        cx = int(bw * (0.55 - 0.1 * t))
-    elif move == "pan-right":
-        cx = int(bw * (0.45 + 0.1 * t))
-    left = max(0, min(bw - cw, cx - cw // 2))
-    top = max(0, min(bh - ch, cy - ch // 2))
-    return base.crop((left, top, left + cw, top + ch)).resize(out, Image.Resampling.LANCZOS)
+def camera(shot, size, frames, moving):
+    w, h = size
+    move = shot["move"]
+    presets = {"push": (1, 1.16), "pull": (1.16, 1), "still": (1, 1)}
+    start, end = shot.get("zoom", presets.get(move, (1.16, 1.16)))
+    t = f"on/{frames - 1}"
+    x = {"pan-left": f"1-{t}", "pan-right": t}.get(move, "0.5")
+    # A still expands into the entire shot. A moving input contributes one frame per tick.
+    return (f"crop='min(iw,ih*{w}/{h})':'min(ih,iw*{h}/{w})',scale={2*w}:{2*h},"
+            f"format=yuv444p,zoompan=z='{start}+({end}-{start})*{t}':"
+            f"x='(iw-iw/zoom)*({x})':y='(ih-ih/zoom)/2':d={1 if moving else frames}:"
+            f"s={w}x{h}:fps={FPS},setsar=1,format=yuv420p")
+
+
+def caption_layer(text, size, path):
+    # Render as pixels, never splice user text into filter expressions.
+    w, h = size
+    layer = Image.new("RGBA", size)
+    draw = ImageDraw.Draw(layer)
+    face = font(max(22, w // 40))
+    lines, line = [], ""
+    for char in text:
+        if char == "\n" or draw.textlength(line + char, font=face) > w - 96:
+            lines.append(line)
+            line = ""
+        if char != "\n":
+            line += char
+    lines.append(line)
+    require(len(lines) <= 6, "Caption needs more than six lines")
+    y = h - 48 - len(lines) * (face.size + 9)
+    draw.rounded_rectangle([24, y-12, w-24, h-36], 12, fill=(0, 0, 0, 175))
+    draw.multiline_text((w//2, y), "\n".join(lines), font=face, fill="white",
+                        align="center", anchor="ma", spacing=6)
+    layer.save(path)
 
 
 def write_clip(assets: Path, shot: dict, size: tuple[int, int], cancelled) -> dict:
@@ -180,42 +222,42 @@ def write_clip(assets: Path, shot: dict, size: tuple[int, int], cancelled) -> di
     frames = duration * FPS
     work = Path(tempfile.mkdtemp(prefix="fraymus-shot-"))
     try:
-        if shot.get("asset"):
-            src = assets / shot["asset"]
-            require(NAME.match(shot["asset"]) and src.is_file(), "Shot asset must be a local basename under assets/")
-            require(src.resolve().parent == assets.resolve(), "Asset path escape blocked")
-            if src.suffix.lower() in {".png", ".jpg", ".jpeg"}:
-                base = Image.open(src).convert("RGB").resize((int(size[0] * 1.2), int(size[1] * 1.2)))
-            else:
-                # still from video input via ffmpeg
-                still = work / "still.jpg"
-                run(["ffmpeg", "-y", "-i", str(src), "-vf", f"scale={size[0]*12//10}:{size[1]*12//10}:force_original_aspect_ratio=increase,crop={size[0]*12//10}:{size[1]*12//10}",
-                     "-frames:v", "1", str(still)], cancelled)
-                base = Image.open(still).convert("RGB")
-        else:
-            base = paint(shot["prompt"], shot["seed"], (int(size[0] * 1.25), int(size[1] * 1.25)))
-
-        for i in range(frames):
-            require(not cancelled(), "Cancelled")
-            frame = crop_frame(base, shot["move"], i / max(frames - 1, 1), size)
-            if shot.get("caption"):
-                draw = ImageDraw.Draw(frame, "RGBA")
-                draw.rectangle([20, size[1] - 90, size[0] - 20, size[1] - 24], fill=(0, 0, 0, 140))
-                draw.text((32, size[1] - 78), shot["caption"][:90], fill=(245, 240, 230), font=font(22))
-            frame.save(work / f"f{i:05d}.jpg", quality=92)
-
+        src = assets / shot["asset"] if shot.get("asset") else work / "board.png"
+        if not shot.get("asset"):
+            paint(shot["prompt"], shot["seed"], size).save(src)
+        moving = src.suffix.lower() == ".mp4"
+        demux = {".png": "png_pipe", ".jpg": "jpeg_pipe", ".jpeg": "jpeg_pipe", ".mp4": "mov"}
+        inputs = ["-protocol_whitelist", "file", "-f", demux[src.suffix.lower()]]
+        if moving:
+            inputs += ["-ss", str(shot.get("trim", 0)), "-t", str(duration)]
+        inputs += ["-i", str(src)]
+        freeze = shot.get("freeze", False)
+        chain = "[0:v]"
+        if freeze:
+            chain += "trim=end_frame=1,setpts=PTS-STARTPTS,"
+        elif moving:
+            chain += f"fps={FPS},"
+        chain += camera(shot, size, frames, moving and not freeze)
+        if shot.get("caption"):
+            overlay = work / "caption.png"
+            caption_layer(shot["caption"], size, overlay)
+            inputs += ["-i", str(overlay)]
+            chain += "[base];[base][1:v]overlay=0:0"
         out = work / "clip.mp4"
-        run(["ffmpeg", "-y", "-framerate", str(FPS), "-i", str(work / "f%05d.jpg"),
-             "-c:v", "libx264", "-pix_fmt", "yuv420p", "-r", str(FPS), "-movflags", "+faststart", str(out)], cancelled)
+        run(["ffmpeg", "-v", "error", *inputs, "-filter_complex_threads", "2",
+             "-filter_complex", chain + "[cut]", "-map", "[cut]", "-frames:v", str(frames),
+             "-c:v", "libx264", "-threads", "2", "-preset", "veryfast", "-pix_fmt", "yuv420p",
+             "-r", str(FPS), "-movflags", "+faststart", str(out)], cancelled)
+        info = probe(out)
+        require(info["frames"] == frames, "Source shorter than trim + shot duration")
+        require(info["codec"] == "h264" and info["width"] == size[0]
+                and info["height"] == size[1], "Clip failed verification")
         thumb = work / "thumb.jpg"
-        crop_frame(base, "still", 0, size).save(thumb, quality=90)
+        run(["ffmpeg", "-v", "error", "-i", str(out), "-frames:v", "1", "-q:v", "2", str(thumb)], cancelled)
         clip_name = publish(assets, out.read_bytes(), ".mp4")
         thumb_name = publish(assets, thumb.read_bytes(), ".jpg")
-        info = probe(assets / clip_name)
-        require(info["codec"] == "h264" and info["frames"] == frames and info["width"] == size[0]
-                and info["height"] == size[1], "Clip failed verification")
-        return {"clip": clip_name, "thumbnail": thumb_name, "sha256": info["sha256"],
-                "frames": frames, "duration": duration, "reused": False, **{k: shot[k] for k in ("prompt", "move", "seed")}}
+        return {**shot, "clip": clip_name, "thumbnail": thumb_name, "sha256": info["sha256"],
+                "frames": frames, "reused": False}
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
@@ -243,7 +285,12 @@ def narration_wav(assets: Path, text: str, cancelled) -> str | None:
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
-        out, _ = proc.communicate(text.encode("utf-8"), timeout=60)
+        try:
+            out, _ = proc.communicate(text.encode("utf-8"), timeout=60)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.communicate()
+            raise ValueError("Narration timed out") from None
         require(not cancelled(), "Cancelled")
         require(proc.returncode == 0 and wav.exists(), f"Narration failed: {out[-400:]}")
         return publish(assets, wav.read_bytes(), ".wav")
@@ -251,7 +298,23 @@ def narration_wav(assets: Path, text: str, cancelled) -> str | None:
         shutil.rmtree(work, ignore_errors=True)
 
 
+def read_cache(path):
+    try:
+        value = json.loads(path.read_text("utf8"))
+        return value if isinstance(value, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def save_cache(path, data):
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
+        tmp.write(dump(data).encode())
+    os.replace(tmp.name, path)
+
+
 def render(root: Path, board: dict, cancelled: Callable[[], bool]) -> dict:
+    started = time.monotonic()
+    require(not cancelled(), "Cancelled")
     require(isinstance(board, dict), "Board must be an object")
     title = board.get("title")
     aspect = board.get("aspect")
@@ -283,38 +346,66 @@ def render(root: Path, board: dict, cancelled: Callable[[], bool]) -> dict:
             require(isinstance(raw["caption"], str) and len(raw["caption"]) <= 160, "Caption too long")
             shot["caption"] = raw["caption"]
         if raw.get("asset"):
-            require(isinstance(raw["asset"], str) and NAME.match(raw["asset"]), "Invalid asset basename")
+            shot["assetSha256"] = asset_hash(assets, raw["asset"])
             shot["asset"] = raw["asset"]
         if "trim" in raw and raw["trim"] is not None:
-            require(type(raw["trim"]) in (int, float) and 0 <= float(raw["trim"]) < duration, "Invalid trim")
+            require(shot.get("asset", "").lower().endswith(".mp4") and
+                    type(raw["trim"]) in (int, float) and 0 <= raw["trim"] <= 86400, "Invalid trim")
             shot["trim"] = float(raw["trim"])
+        if "freeze" in raw:
+            require(type(raw["freeze"]) is bool and shot.get("asset", "").lower().endswith(".mp4"),
+                    "Frame references require an MP4")
+            if raw["freeze"]:
+                shot["freeze"] = True
+        if "zoom" in raw:
+            zoom = raw["zoom"]
+            require(isinstance(zoom, list) and len(zoom) == 2 and
+                    all(type(v) in (int, float) and 1 <= v <= 3 for v in zoom),
+                    "Zoom needs two keyframes between 1 and 3")
+            shot["zoom"] = zoom
         cleaned.append(shot)
     require(total <= 30, "Preview exceeds 30 seconds")
-
-    # Content-addressed clip cache keyed by shot + size
-    rendered = []
-    for shot in cleaned:
-        require(not cancelled(), "Cancelled")
-        key = sha(dump({"shot": shot, "size": size, "fps": FPS}).encode())
-        cache = assets / f"clipcache-{key}.json"
-        if cache.exists():
-            meta = json.loads(cache.read_text("utf8"))
-            if (assets / meta["clip"]).is_file() and (assets / meta["thumbnail"]).is_file():
-                meta = dict(meta, reused=True)
-                rendered.append(meta)
-                continue
-        meta = write_clip(assets, shot, size, cancelled)
-        cache.write_text(dump(meta), "utf8")
-        rendered.append(meta)
 
     narration = board.get("narration") or ""
     require(isinstance(narration, str) and len(narration) <= 280, "Narration too long")
     audio_name = board.get("audio")
+    audio_reused = False
+    voice = None
     if audio_name:
-        require(isinstance(audio_name, str) and NAME.match(audio_name), "Invalid audio basename")
-        require((assets / audio_name).is_file(), "Audio file missing")
+        asset_hash(assets, audio_name, audio=True)
+        voice = "uploaded WAV"
     elif narration:
-        audio_name = narration_wav(assets, narration, cancelled)
+        voice = "Windows SAPI default"
+        voice_key = sha(dump([voice, narration]).encode())
+        receipt = assets / f"voice-{voice_key}.json"
+        audio_name = read_cache(receipt).get("audio")
+        audio_reused = valid_blob(assets, audio_name, ".wav")
+        if not audio_reused:
+            audio_name = narration_wav(assets, narration, cancelled)
+            save_cache(receipt, {"audio": audio_name})
+    if audio_name:
+        audio = assets / audio_name
+        probe_a = json.loads(run(["ffprobe", "-v", "error", "-f", "wav", "-show_entries",
+                                  "format=duration", "-of", "json", str(audio)], cancelled, timeout=20))
+        require(float(probe_a["format"]["duration"]) <= total, "Narration longer than the video")
+
+    renderer = {"version": 3, "ffmpeg": run(["ffmpeg", "-version"], cancelled).splitlines()[0],
+                "pillow": Image.__version__}
+    rendered = []
+    for shot in cleaned:
+        require(not cancelled(), "Cancelled")
+        key = sha(dump({"shot": shot, "size": size, "fps": FPS, "renderer": renderer}).encode())
+        cache = assets / f"clipcache-{key}.json"
+        meta = read_cache(cache)
+        if (meta.get("key") == key and valid_blob(assets, meta.get("clip"), ".mp4")
+                and valid_blob(assets, meta.get("thumbnail"), ".jpg")
+                and meta.get("sha256") == Path(meta["clip"]).stem):
+            rendered.append(dict(meta, reused=True))
+            continue
+        meta = write_clip(assets, shot, size, cancelled)
+        meta["key"] = key
+        save_cache(cache, meta)
+        rendered.append(meta)
 
     work = Path(tempfile.mkdtemp(prefix="fraymus-edit-"))
     try:
@@ -330,33 +421,24 @@ def render(root: Path, board: dict, cancelled: Callable[[], bool]) -> dict:
 
         final = work / "final.mp4"
         if audio_name:
-            # Pad or reject by duration: if narration is longer than video, reject; else pad with silence end.
-            audio = assets / audio_name
-            probe_a = json.loads(subprocess.check_output(
-                ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "json", str(audio)],
-                timeout=20,
-            ))
-            adur = float(probe_a["format"]["duration"])
-            require(adur <= total + 0.35, "Narration longer than the video")
-            run(["ffmpeg", "-y", "-i", str(concat), "-i", str(audio),
+            run(["ffmpeg", "-y", "-i", str(concat), "-f", "wav", "-i", str(audio),
                  "-filter_complex", f"[1:a]apad=whole_dur={total}[a]",
                  "-map", "0:v", "-map", "[a]", "-c:v", "copy", "-c:a", "aac", "-shortest",
                  "-movflags", "+faststart", str(final)], cancelled)
         else:
             shutil.copy2(concat, final)
 
-        data = final.read_bytes()
-        require(len(data) <= 64 * 1024 * 1024, "MP4 exceeds 64 MiB")
-        name = publish(assets, data, ".mp4")
-        info = probe(assets / name)
+        info = probe(final)
         require(info["codec"] == "h264" and info["width"] == size[0] and info["height"] == size[1],
                 "Output failed verification")
-        require(abs(info["frames"] - total * FPS) <= 2, "Unexpected frame count")
+        require(info["frames"] == total * FPS, "Unexpected frame count")
         if audio_name:
             require(info["audio"] == "aac", "Expected AAC audio")
 
         return {
-            "video": name,
+            "video": publish(assets, final.read_bytes(), ".mp4"),
+            "renderer": renderer,
+            "renderMs": round((time.monotonic() - started) * 1000),
             "sha256": info["sha256"],
             "title": title.strip(),
             "aspect": aspect,
@@ -367,6 +449,9 @@ def render(root: Path, board: dict, cancelled: Callable[[], bool]) -> dict:
             "frames": info["frames"],
             "narration": narration,
             "audio": audio_name,
+            "audioSha256": asset_hash(assets, audio_name, audio=True) if audio_name else None,
+            "audioReused": audio_reused,
+            "voice": voice,
             "shots": rendered,
             "bytes": info["bytes"],
         }

@@ -35,3 +35,32 @@ def test_path_escape_blocked(tmp_path: Path):
         assert False, "expected failure"
     except ValueError:
         pass
+
+
+def test_parallel_clones_share_only_committed_source(tmp_path):
+    source = tmp_path / "source"
+    source.mkdir()
+    coding.git(source, "init")
+    original = source / "index.html"
+    original.write_text("committed", "utf8")
+    base = coding.commit_files(source, "initial", "index.html")
+    original.write_text("local changes", "utf8")
+    before = coding.git(source, "status", "--porcelain")
+
+    def build(task):
+        return coding.execute(tmp_path, "landing_page", dict(task=task, title=task, body="<literal>"),
+                              lambda: False, repo=source)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        a, b = pool.map(build, ["north", "south"])
+    for result, other in ((a, b), (b, a)):
+        assert result["base"] == base != result["head"]
+        assert result["tests"]["ok"] and result["tests"]["checks"]
+        assert "&lt;literal&gt;" in result["diff"] and "-committed" in result["diff"]
+        assert result["task"] in result["diff"] and other["task"] not in result["diff"]
+        folder = tmp_path / "tasks" / result["task"]
+        assert not coding.git(folder, "remote").strip()
+        assert not coding.git(folder, "status", "--porcelain").strip()
+    assert coding.git(source, "status", "--porcelain") == before
+    assert original.read_text("utf8") == "local changes"
+    assert not (source / ".git-home").exists()

@@ -120,6 +120,82 @@ def test_no_replay_of_interrupted_action(rt, monkeypatch):
     wait(rt, jid, "review")
 
 
+def test_restart_joins_live_encoder_once(rt, monkeypatch):
+    from apps import media
+    from spine import export
+    from spine.inference import dump
+
+    entered, release, joined = threading.Event(), threading.Event(), threading.Event()
+    calls = []
+    board = {"title": "One export"}
+
+    def render(root, args, cancelled):
+        calls.append(args)
+        entered.set()
+        assert release.wait(5)
+        return {"video": "one.mp4"}
+
+    def interrupted(project, job, action, cancelled):
+        folder = rt.data / project / "exports" / action["id"]
+        folder.mkdir(parents=True)
+        (folder / "board.json").write_text(dump(action["args"]), "utf8")
+        threading.Thread(target=export.encode, args=(folder,), daemon=True).start()
+        assert entered.wait(3)
+        raise SystemExit("simulated coordinator shutdown")
+
+    monkeypatch.setattr(media, "render", render)
+    monkeypatch.setattr(rt, "invoke", interrupted)
+    monkeypatch.setattr(rt, "schedule", lambda *a: None)
+    jid = start(rt, "render_video", args=board, key="once", mode="full")
+    with pytest.raises(SystemExit):
+        rt.tick(rt.pid, jid, lambda: False)
+    monkeypatch.setattr(export.subprocess, "Popen", lambda *a, **kw: pytest.fail("second worker"))
+    def rejoin(root, step, args, cancelled):
+        def poll():
+            joined.set()
+            return cancelled()
+        return export.export(root, step, args, poll)
+    monkeypatch.setattr("spine.runtime.export", rejoin)
+    recovered = Runtime(rt.data)
+    recovered.pid = rt.pid
+    try:
+        assert joined.wait(3)
+        release.set()
+        wait(recovered, jid, "done")
+        assert start(recovered, "render_video", args=board, key="once", mode="full") == jid
+        state = recovered.state("alice")
+        assert state["project"]["spent"] == 1 and len(state["versions"]) == 1
+        assert calls == [board]
+    finally:
+        release.set()
+        recovered.pool.shutdown()
+
+
+def test_retake_branches_from_loaded_version(rt, monkeypatch):
+    monkeypatch.setattr(rt, "invoke", lambda *a: {"video": "cut.mp4"})
+    def cut(**board):
+        jid = start(rt, "render_video", args=board, mode="full")
+        wait(rt, jid, "done")
+        return rt.state("alice")["versions"][0]
+    first = cut(title="Original")
+    wait(rt, start(rt, "save_source", mode="full"), "done")
+    latest = cut(title="Different production")
+    assert latest["sources"]
+    revision = cut(title="Retake", parent=first["id"])
+    assert revision["parent"] == first["id"] and revision["sources"] == first["sources"]
+    wait(rt, start(rt, "render_video", args={"parent": "unknown"}, mode="full"), "failed")
+    assert rt.state("alice")["project"]["spent"] == 4
+
+
+@pytest.mark.parametrize("tool,result", [("test", {"ok": False, "checks": ["syntax"]}),
+                                         ("landing_page", {"tests": {"ok": False}, "diff": "changes"}),
+                                         ("run_process", {"exit": 1, "log": "failed assertion"})])
+def test_failed_checks_retain_receipts(rt, monkeypatch, tool, result):
+    monkeypatch.setattr(rt, "invoke", lambda *a: result.copy())
+    job = wait(rt, start(rt, tool, mode="full"), "failed")
+    assert job["steps"][0]["result"].items() >= result.items()
+
+
 def test_stop_after_model_started(rt, monkeypatch):
     entered, release = threading.Event(), threading.Event()
     def model(*args):
@@ -133,6 +209,18 @@ def test_stop_after_model_started(rt, monkeypatch):
     release.set()
     rt.pool.shutdown()
     assert not wait(rt, jid, "cancelled")["steps"]
+
+
+def test_auto_retry_is_stable_but_changed_digest_cannot_run(rt, monkeypatch):
+    monkeypatch.setattr(rt, "schedule", lambda *a: None)
+    jid = start(rt, "", text="Draft", key="pinned")
+    monkeypatch.setattr(inference, "models", lambda: {"fake": "different"})
+    monkeypatch.setattr(inference, "preferred", lambda: "")
+    assert start(rt, "", text="Draft", key="pinned") == jid
+    monkeypatch.setattr(inference, "action", lambda *a: pytest.fail("changed model called"))
+    rt.worker(rt.pid, jid)
+    assert "model changed" in wait(rt, jid, "failed")["reply"]
+    assert rt.state("alice")["project"]["spent"] == 0
 
 
 def test_browser_session_and_csrf(tmp_path, monkeypatch):
