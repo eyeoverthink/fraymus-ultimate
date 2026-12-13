@@ -51,10 +51,14 @@ def catalog():
         "save_source": "{title,text,url} Archive a user-provided excerpt. Do not invent evidence.",
         "save_script": "{lines:[{text,sources:[sourceId]}]} Store script with real source IDs per line.",
         "consult": "{role,task} Ask one isolated specialist for advice only. Roles: " + ", ".join(inference.ROLES),
-        "render_video": ('{title,aspect:"9:16"|"16:9"|"1:1",narration?:string,shots:[{prompt,'
+        "render_video": ('{title,aspect:"9:16"|"16:9"|"1:1",parent?:versionId,narration?:string,'
+                         'audio?:project WAV basename,shots:[{prompt,'
                          'duration:1..10,move:"still"|"push"|"pull"|"pan-left"|"pan-right",seed:integer,'
-                         'caption?:string,asset?:local basename,trim?:seconds}]} 1–6 shots, <=30s, '
-                         'local illustrated animatic or supplied assets. Returns verified MP4.'),
+                         'caption?:string,asset?:project JPEG/PNG/MP4 basename,trim?:MP4 start seconds,'
+                         'freeze?:boolean,zoom?:[start,end]}]} 1–6 shots, <=30s, zoom 1–3 overrides preset zoom. '
+                         'freeze holds the MP4 frame at trim; otherwise motion is preserved. '
+                         'Keep parent for retakes. WAV overrides narration; clip audio is muted. '
+                         'Local illustration or supplied media, not generative video. Returns verified MP4.'),
     }
     if os.getenv("FRAYMUS_RUNNER_IMAGE") and shutil.which("docker"):
         tools["run_process"] = "{task,argv:[program,...args]} Run inside offline Docker on a read-only task copy."

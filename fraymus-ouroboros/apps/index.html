@@ -49,7 +49,9 @@
             <ellipse cx="360" cy="655" rx="28" ry="12"/><rect x="356" y="595" width="8" height="60"/>
           </g>
         </svg>
-        <video id="preview" controls playsinline hidden></video>
+        <video id="preview" aria-label="Selected cut" controls playsinline hidden></video>
+        <video id="comparison" aria-label="Comparison cut" controls muted playsinline hidden></video>
+        <button id="close-compare" hidden>Close comparison</button>
       </div>
       <div class="stage-controls">
         <div class="row">
@@ -62,16 +64,23 @@
             </select>
           </label>
         </div>
-        <label>Narration
+        <label>Narration · Windows voice when no WAV is selected
           <textarea id="narration" rows="2" maxlength="280"></textarea>
         </label>
+        <div class="row">
+          <label>Audio track <select id="audio"></select></label>
+          <button id="upload-audio">Import WAV</button>
+        </div>
+        <div id="timeline" aria-label="Shot timeline"></div>
+        <p class="meta" id="timing"></p>
         <div id="shots" class="shots"></div>
         <div class="actions">
           <button type="button" id="add-shot">Add shot</button>
           <button type="button" id="render" class="primary">Render preview</button>
           <button type="button" id="landing" class="ghost">Build landing page</button>
         </div>
-        <p id="reuse" class="meta"></p>
+        <p id="reuse" class="meta" aria-live="polite"></p>
+        <p id="notice" role="status" class="meta"></p>
       </div>
     </section>
 
