@@ -189,6 +189,9 @@ def execute(root: Path, name, args, model, cancelled, repo=None):
         return run_process(root, args, cancelled)
     if name == "save_source":
         return {k: bounded(args[k], n) for k, n in (("title", 256), ("url", 2048), ("text", 16000))}
+    if name == "render_video":
+        from apps.media import render
+        return render(root, args, cancelled)
     from factory import coding, evolution
     if name in coding.SPECS:
         return coding.execute(root, name, args, cancelled, repo=repo)

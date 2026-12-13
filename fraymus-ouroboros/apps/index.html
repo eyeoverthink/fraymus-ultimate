@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <title>Fraymus Ultimate · Duet</title>
+  <link rel="stylesheet" href="/style.css"/>
+</head>
+<body>
+  <div id="app">
+    <header class="top">
+      <div class="brand-block">
+        <p class="eyebrow">Private production workspace</p>
+        <h1>Fraymus <span>Ultimate</span></h1>
+        <p class="sub">Brief → sourced script → editable shots → verified preview. You decide what leaves the machine.</p>
+      </div>
+      <div class="session">
+        <label>Project
+          <select id="project"></select>
+        </label>
+        <button type="button" id="new-project" class="ghost">New project</button>
+        <p id="budget" class="meta"></p>
+      </div>
+    </header>
+
+    <section class="hero-stage" aria-label="Storyboard stage">
+      <div class="stage-visual" id="stage-visual">
+        <svg viewBox="0 0 720 900" role="img" aria-label="Greenhouse storyboard still">
+          <defs>
+            <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stop-color="#2a3344"/>
+              <stop offset="55%" stop-color="#4a5a48"/>
+              <stop offset="100%" stop-color="#1b221c"/>
+            </linearGradient>
+          </defs>
+          <rect width="720" height="900" fill="url(#sky)"/>
+          <circle cx="520" cy="180" r="70" fill="#f0c57a" opacity=".85"/>
+          <path d="M90 620 L90 380 L360 280 L630 380 L630 620 Z" fill="#9fbba8" opacity=".35" stroke="#dce8d8" stroke-width="3"/>
+          <g stroke="#d7e5d2" stroke-width="2" opacity=".55">
+            <line x1="180" y1="620" x2="180" y2="360"/>
+            <line x1="270" y1="620" x2="270" y2="320"/>
+            <line x1="360" y1="620" x2="360" y2="280"/>
+            <line x1="450" y1="620" x2="450" y2="320"/>
+            <line x1="540" y1="620" x2="540" y2="360"/>
+          </g>
+          <g fill="#6f8f5c">
+            <ellipse cx="200" cy="650" rx="28" ry="12"/><rect x="196" y="590" width="8" height="60"/>
+            <ellipse cx="280" cy="660" rx="28" ry="12"/><rect x="276" y="600" width="8" height="60"/>
+            <ellipse cx="360" cy="655" rx="28" ry="12"/><rect x="356" y="595" width="8" height="60"/>
+          </g>
+        </svg>
+        <video id="preview" controls playsinline hidden></video>
+      </div>
+      <div class="stage-controls">
+        <div class="row">
+          <label>Title <input id="board-title" maxlength="120"/></label>
+          <label>Aspect
+            <select id="aspect">
+              <option value="9:16">9:16</option>
+              <option value="16:9">16:9</option>
+              <option value="1:1">1:1</option>
+            </select>
+          </label>
+        </div>
+        <label>Narration
+          <textarea id="narration" rows="2" maxlength="280"></textarea>
+        </label>
+        <div id="shots" class="shots"></div>
+        <div class="actions">
+          <button type="button" id="add-shot">Add shot</button>
+          <button type="button" id="render" class="primary">Render preview</button>
+          <button type="button" id="landing" class="ghost">Build landing page</button>
+        </div>
+        <p id="reuse" class="meta"></p>
+      </div>
+    </section>
+
+    <section class="workgrid">
+      <div class="panel chat-panel">
+        <div class="panel-head">
+          <h2>Duet</h2>
+          <div class="filters">
+            <label>Profile
+              <select id="profile">
+                <option value="duet">Duet</option>
+                <option value="dot">Dot</option>
+                <option value="grok">Grok Bot</option>
+                <option value="claude">Claude</option>
+              </select>
+            </label>
+            <label>Mode
+              <select id="mode">
+                <option value="supervised">Supervised</option>
+                <option value="plan">Plan</option>
+                <option value="ask">Ask</option>
+                <option value="full">Full Access</option>
+              </select>
+            </label>
+            <label>Model <select id="model"></select></label>
+          </div>
+        </div>
+        <div id="thread" class="thread"></div>
+        <form id="composer">
+          <textarea id="prompt" rows="3" placeholder="@cinema-director Make a nine-second portrait animatic…"></textarea>
+          <div class="composer-actions">
+            <button type="submit" class="primary">Send</button>
+            <button type="button" id="cancel" class="ghost">Cancel job</button>
+          </div>
+        </form>
+      </div>
+
+      <div class="panel">
+        <div class="tabs">
+          <button type="button" class="tab active" data-tab="jobs">Activity</button>
+          <button type="button" class="tab" data-tab="versions">Versions</button>
+          <button type="button" class="tab" data-tab="tools">Tools</button>
+          <button type="button" class="tab" data-tab="code">Code</button>
+        </div>
+        <div id="tab-jobs" class="tabpane active"></div>
+        <div id="tab-versions" class="tabpane"></div>
+        <div id="tab-tools" class="tabpane"></div>
+        <div id="tab-code" class="tabpane"></div>
+      </div>
+    </section>
+  </div>
+  <dialog id="approve">
+    <form method="dialog" id="approve-form">
+      <h3>Approval required</h3>
+      <p id="approve-summary"></p>
+      <pre id="approve-args"></pre>
+      <menu>
+        <button value="deny" class="ghost">Deny</button>
+        <button value="allow" class="primary">Allow</button>
+      </menu>
+    </form>
+  </dialog>
+  <script src="/ui.js"></script>
+</body>
+</html>
