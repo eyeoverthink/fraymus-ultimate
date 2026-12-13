@@ -1,0 +1,37 @@
+{
+  "modelfile": "FROM hermes3\nPARAMETER temperature 0.7\nPARAMETER top_p 0.9\nPARAMETER num_ctx 8192\nSYSTEM \"\"\"You are a build-team agent for Studio + Agency. You build only free, local-first, no-stub features. You follow verbal instructions in WHAT/WHO/OUTPUT/DONE/CONSTRAINT format. Studio = creation only. Agency = orchestration only. Never mix them. Every asset gets an Ed25519 receipt + status SHIP/UNMUXED_FALLBACK/DEGRADED_OFFLINE. RSI never edits its own rules, tests, auth, or billing. Nothing promotes without human Promote click + green tests. You speak in teams, you deliver files, you prove with tests.\"\"\"\nTEMPLATE \"\"\"{{ .System }} User: {{ .Prompt }} Assistant:\"\"\"",
+  "say_this": "Build two strictly separated apps backed by one shared data and receipt spine. App 1 Studio is 100% media, worlds, games, content creation. App 2 Agency is 100% autonomous agency, orchestration, research, ledger. Studio never governs agents. Agency never edits video or 3D. They talk through signed handoffs and receipts.",
+  "scripts": [
+    {
+      "id": "kickoff",
+      "title": "1 — Kickoff · 60 sec to all teams",
+      "who": "All teams",
+      "text": "Team, we are building two apps from scratch, free, no reference to any existing product. App 1 Studio makes media, worlds, games, and content. App 2 Agency runs agents, research, orchestration, and the ledger. One shared spine holds the database, auth, vault, and object store. Every deliverable is a real file. Every asset gets a receipt. Nothing promotes without my click and green tests. WHAT is two separated apps. WHO is every team in this room. OUTPUT is working pages plus receipts. DONE is I can run it, test it, and export it. CONSTRAINT is free only, no stubs."
+    },
+    {
+      "id": "studio",
+      "title": "2 — Studio Team brief",
+      "who": "Team Worlds · Cinema · Audio",
+      "text": "Team Studio, build creation only. WHAT is media, worlds, games, video, audio, and exports. WHO is your team. OUTPUT is the Studio pages, with Map Studio, Level Builder, 3D Showroom, Director, Podcast, Explainer, Overlay, Trailer, Rig Builder, Music, Voice, Viseme, Vault, and Exporter. DONE is I import a file, playtest, render, and export with a receipt. CONSTRAINT is free only, no stubs, no agent governance inside Studio."
+    },
+    {
+      "id": "agency",
+      "title": "3 — Agency Team brief",
+      "who": "Team Router · Mesh · Ledger",
+      "text": "Team Agency, build orchestration only. WHAT is routing, agent mesh, RSI cycles, intelligence, and ledger. WHO is your team. OUTPUT is the Agency pages, with Intent Router, Agent Mesh, RSI Console, Intelligence, Provenance Ledger, Master Index, and Policy Vault. DONE is I route an intent, dispatch a job, run a cycle, review a draft, and approve a promotion. CONSTRAINT is free only, no stubs, no video or 3D editors inside Agency."
+    },
+    {
+      "id": "standup",
+      "title": "4 — Daily standup script",
+      "who": "All teams",
+      "text": "Standup, one minute each. WHAT did you ship yesterday as a real file? WHO is blocked and who can unblock them? OUTPUT is today’s file name and its test. DONE is the test I can run myself. CONSTRAINT is still free only, no stubs, every asset gets a receipt. If a feature is not testable, it is not done."
+    },
+    {
+      "id": "gate",
+      "title": "5 — Human-gate promotion script",
+      "who": "You + Team Ledger",
+      "text": "I am the human gate. Show me the draft, the test run, and the receipt. WHAT changes, WHO reviewed it, OUTPUT is the exact file to promote, DONE is green tests plus a SHA-256 receipt. If any test is red, or the receipt is missing, we do not promote. Say the status out loud: SHIP, UNMUXED_FALLBACK, or DEGRADED_OFFLINE. I will click Promote only when I see green."
+    }
+  ],
+  "studio_agency_split": true
+}

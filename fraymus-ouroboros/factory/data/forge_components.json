@@ -1,0 +1,816 @@
+{
+  "domains": [
+    "Crypto & Identity",
+    "Security & Privacy",
+    "Cognition & Reasoning",
+    "Comms & Mesh",
+    "Spatial & Physics",
+    "Visual & Media",
+    "Audio & Signal",
+    "Reverse Engineering",
+    "iOS / Edge",
+    "Production & Agency"
+  ],
+  "components": [
+    {
+      "id": "C001",
+      "name": "Ed25519 Identity",
+      "domain": "Crypto & Identity",
+      "domainIdx": 0,
+      "desc": "Holds a verifiable identity key and derived routing address.",
+      "status": "VERIFIED"
+    },
+    {
+      "id": "C002",
+      "name": "Merkle Tree",
+      "domain": "Crypto & Identity",
+      "domainIdx": 0,
+      "desc": "Maintains an append-only log with inclusion proofs.",
+      "status": "REGISTERED"
+    },
+    {
+      "id": "C003",
+      "name": "Receipt Proof",
+      "domain": "Crypto & Identity",
+      "domainIdx": 0,
+      "desc": "Stores signed execution receipts and deliverable hashes.",
+      "status": "SPECIFIED"
+    },
+    {
+      "id": "C004",
+      "name": "OPEG Gate",
+      "domain": "Crypto & Identity",
+      "domainIdx": 0,
+      "desc": "Enforces S0–S4 grounding before an output can commit.",
+      "status": "VERIFIED"
+    },
+    {
+      "id": "C005",
+      "name": "Hash Chain Ledger",
+      "domain": "Crypto & Identity",
+      "domainIdx": 0,
+      "desc": "Links messages with previous-hash pointers against tampering.",
+      "status": "REGISTERED"
+    },
+    {
+      "id": "C006",
+      "name": "Key Derivation",
+      "domain": "Crypto & Identity",
+      "domainIdx": 0,
+      "desc": "Derives per-entity salts and authenticated encryption context.",
+      "status": "SPECIFIED"
+    },
+    {
+      "id": "C007",
+      "name": "Attestation Ticket",
+      "domain": "Crypto & Identity",
+      "domainIdx": 0,
+      "desc": "Issues single-use, time-bounded access tickets.",
+      "status": "VERIFIED"
+    },
+    {
+      "id": "C008",
+      "name": "Signer Quorum",
+      "domain": "Crypto & Identity",
+      "domainIdx": 0,
+      "desc": "Tracks multi-agent signature thresholds for adoption.",
+      "status": "REGISTERED"
+    },
+    {
+      "id": "C009",
+      "name": "Hardware Enclave Lock",
+      "domain": "Crypto & Identity",
+      "domainIdx": 0,
+      "desc": "Keeps private-key operations strictly on-chip.",
+      "status": "SPECIFIED"
+    },
+    {
+      "id": "C010",
+      "name": "Audit Trail Emitter",
+      "domain": "Crypto & Identity",
+      "domainIdx": 0,
+      "desc": "Streams tamper-evident audit logs to durable storage.",
+      "status": "VERIFIED"
+    },
+    {
+      "id": "C011",
+      "name": "PII Redaction Mask",
+      "domain": "Security & Privacy",
+      "domainIdx": 1,
+      "desc": "Replaces PII and secrets with typed, reversible placeholders.",
+      "status": "REGISTERED"
+    },
+    {
+      "id": "C012",
+      "name": "Stream Seal Guard",
+      "domain": "Security & Privacy",
+      "domainIdx": 1,
+      "desc": "Catches split-token secrets across streaming chunk boundaries.",
+      "status": "SPECIFIED"
+    },
+    {
+      "id": "C013",
+      "name": "Unicode Stego Shield",
+      "domain": "Security & Privacy",
+      "domainIdx": 1,
+      "desc": "Finds zero-width, bidi, and homoglyph smuggling.",
+      "status": "VERIFIED"
+    },
+    {
+      "id": "C014",
+      "name": "Voice Transcript Shield",
+      "domain": "Security & Privacy",
+      "domainIdx": 1,
+      "desc": "Normalizes spoken digits and masks verbal PII.",
+      "status": "REGISTERED"
+    },
+    {
+      "id": "C015",
+      "name": "L0 Exploit Filter",
+      "domain": "Security & Privacy",
+      "domainIdx": 1,
+      "desc": "Blocks null bytes, control sequences, and smushed prompts.",
+      "status": "SPECIFIED"
+    },
+    {
+      "id": "C016",
+      "name": "Adversarial Probe",
+      "domain": "Security & Privacy",
+      "domainIdx": 1,
+      "desc": "Runs the 14-vector red-team suite on candidate prompts.",
+      "status": "VERIFIED"
+    },
+    {
+      "id": "C017",
+      "name": "Path Jail",
+      "domain": "Security & Privacy",
+      "domainIdx": 1,
+      "desc": "Enforces symlink-safe canonical path containment.",
+      "status": "REGISTERED"
+    },
+    {
+      "id": "C018",
+      "name": "SSRF Pinned IP",
+      "domain": "Security & Privacy",
+      "domainIdx": 1,
+      "desc": "Validates outbound targets against pinned non-private ranges.",
+      "status": "SPECIFIED"
+    },
+    {
+      "id": "C019",
+      "name": "Secret Vault Ref",
+      "domain": "Security & Privacy",
+      "domainIdx": 1,
+      "desc": "Holds encrypted vault references without plaintext in memory.",
+      "status": "VERIFIED"
+    },
+    {
+      "id": "C020",
+      "name": "Auto Review Policy",
+      "domain": "Security & Privacy",
+      "domainIdx": 1,
+      "desc": "Checks proposed operations against ask-first or auto policies.",
+      "status": "REGISTERED"
+    },
+    {
+      "id": "C021",
+      "name": "Prompt Prefix Cache",
+      "domain": "Cognition & Reasoning",
+      "domainIdx": 2,
+      "desc": "Keeps static prefixes stable so KV cache hits stay high.",
+      "status": "SPECIFIED"
+    },
+    {
+      "id": "C022",
+      "name": "Epistemic Judge",
+      "domain": "Cognition & Reasoning",
+      "domainIdx": 2,
+      "desc": "Calibrates agreement with Wilson 95% confidence intervals.",
+      "status": "VERIFIED"
+    },
+    {
+      "id": "C023",
+      "name": "Zero-LLM Skill Binder",
+      "domain": "Cognition & Reasoning",
+      "domainIdx": 2,
+      "desc": "Crystallizes deterministic extractors from solved examples.",
+      "status": "REGISTERED"
+    },
+    {
+      "id": "C024",
+      "name": "Task DAG Scheduler",
+      "domain": "Cognition & Reasoning",
+      "domainIdx": 2,
+      "desc": "Holds topological graphs for parallel subagent execution.",
+      "status": "SPECIFIED"
+    },
+    {
+      "id": "C025",
+      "name": "Model Tier Selector",
+      "domain": "Cognition & Reasoning",
+      "domainIdx": 2,
+      "desc": "Matches workload to VRAM, quantization, and context.",
+      "status": "VERIFIED"
+    },
+    {
+      "id": "C026",
+      "name": "Rules Budget Auditor",
+      "domain": "Cognition & Reasoning",
+      "domainIdx": 2,
+      "desc": "Measures rule-file token cost and finds contradictions.",
+      "status": "REGISTERED"
+    },
+    {
+      "id": "C027",
+      "name": "Domain Vocabulary",
+      "domain": "Cognition & Reasoning",
+      "domainIdx": 2,
+      "desc": "Maintains whitelisted and forbidden brand lexicon.",
+      "status": "SPECIFIED"
+    },
+    {
+      "id": "C028",
+      "name": "Hebbian Memory",
+      "domain": "Cognition & Reasoning",
+      "domainIdx": 2,
+      "desc": "Stores associative weights between co-activated concepts.",
+      "status": "VERIFIED"
+    },
+    {
+      "id": "C029",
+      "name": "KV Cache Buffer",
+      "domain": "Cognition & Reasoning",
+      "domainIdx": 2,
+      "desc": "Byte-resident KV cache buffer for on-device inference.",
+      "status": "REGISTERED"
+    },
+    {
+      "id": "C030",
+      "name": "Reflection Ledger",
+      "domain": "Cognition & Reasoning",
+      "domainIdx": 2,
+      "desc": "Compares pre-turn goals with post-turn outcomes.",
+      "status": "SPECIFIED"
+    },
+    {
+      "id": "C031",
+      "name": "Phone Directory",
+      "domain": "Comms & Mesh",
+      "domainIdx": 3,
+      "desc": "Registers an agent name, phone number, and skills hash.",
+      "status": "VERIFIED"
+    },
+    {
+      "id": "C032",
+      "name": "Inbox Buffer",
+      "domain": "Comms & Mesh",
+      "domainIdx": 3,
+      "desc": "Queues signed incoming messages for a processing turn.",
+      "status": "REGISTERED"
+    },
+    {
+      "id": "C033",
+      "name": "Outbox Stream",
+      "domain": "Comms & Mesh",
+      "domainIdx": 3,
+      "desc": "FIFO queue of signed, hash-chained outgoing messages.",
+      "status": "SPECIFIED"
+    },
+    {
+      "id": "C034",
+      "name": "P2P Router",
+      "domain": "Comms & Mesh",
+      "domainIdx": 3,
+      "desc": "Routes direct agent messages with cycle detection.",
+      "status": "VERIFIED"
+    },
+    {
+      "id": "C035",
+      "name": "SSE Broadcast",
+      "domain": "Comms & Mesh",
+      "domainIdx": 3,
+      "desc": "Publishes real-time events to browser and mobile clients.",
+      "status": "REGISTERED"
+    },
+    {
+      "id": "C036",
+      "name": "Skill Voting Quorum",
+      "domain": "Comms & Mesh",
+      "domainIdx": 3,
+      "desc": "Tracks test runs, votes, and human vetoes for skills.",
+      "status": "SPECIFIED"
+    },
+    {
+      "id": "C037",
+      "name": "Band Membership",
+      "domain": "Comms & Mesh",
+      "domainIdx": 3,
+      "desc": "Tracks agent instrument roles in collaborative sessions.",
+      "status": "VERIFIED"
+    },
+    {
+      "id": "C038",
+      "name": "Tailscale Mesh Peer",
+      "domain": "Comms & Mesh",
+      "domainIdx": 3,
+      "desc": "Manages overlay addresses across Mac, Windows, and VPS.",
+      "status": "REGISTERED"
+    },
+    {
+      "id": "C039",
+      "name": "Cron Trigger",
+      "domain": "Comms & Mesh",
+      "domainIdx": 3,
+      "desc": "Timezone-aware 5-field cron trigger for routines.",
+      "status": "SPECIFIED"
+    },
+    {
+      "id": "C040",
+      "name": "A2A Bridge",
+      "domain": "Comms & Mesh",
+      "domainIdx": 3,
+      "desc": "Implements JSON-RPC tasks for agent interoperability.",
+      "status": "VERIFIED"
+    },
+    {
+      "id": "C041",
+      "name": "Transform 2D",
+      "domain": "Spatial & Physics",
+      "domainIdx": 4,
+      "desc": "Coordinates, rotation, scale, and z-order for an entity.",
+      "status": "REGISTERED"
+    },
+    {
+      "id": "C042",
+      "name": "Rigidbody 2D",
+      "domain": "Spatial & Physics",
+      "domainIdx": 4,
+      "desc": "Physics body with mass, velocity, and damping.",
+      "status": "SPECIFIED"
+    },
+    {
+      "id": "C043",
+      "name": "Box Collider",
+      "domain": "Spatial & Physics",
+      "domainIdx": 4,
+      "desc": "AABB / oriented box with friction and restitution.",
+      "status": "VERIFIED"
+    },
+    {
+      "id": "C044",
+      "name": "Circle Collider",
+      "domain": "Spatial & Physics",
+      "domainIdx": 4,
+      "desc": "Radial bounds for spheres and rolling bodies.",
+      "status": "REGISTERED"
+    },
+    {
+      "id": "C045",
+      "name": "Spatial Partition Grid",
+      "domain": "Spatial & Physics",
+      "domainIdx": 4,
+      "desc": "Spatial hashing for fast proximity and broad-phase checks.",
+      "status": "SPECIFIED"
+    },
+    {
+      "id": "C046",
+      "name": "Scene Knowledge Graph",
+      "domain": "Spatial & Physics",
+      "domainIdx": 4,
+      "desc": "Serialized state plus spatial metadata for inspection.",
+      "status": "VERIFIED"
+    },
+    {
+      "id": "C047",
+      "name": "Scene Undo History",
+      "domain": "Spatial & Physics",
+      "domainIdx": 4,
+      "desc": "Checkpoint rollback stack with state diffs.",
+      "status": "REGISTERED"
+    },
+    {
+      "id": "C048",
+      "name": "Raycast Sensor",
+      "domain": "Spatial & Physics",
+      "domainIdx": 4,
+      "desc": "Multi-angle rays for obstacle and line-of-sight checks.",
+      "status": "SPECIFIED"
+    },
+    {
+      "id": "C049",
+      "name": "Gizmo Manipulator",
+      "domain": "Spatial & Physics",
+      "domainIdx": 4,
+      "desc": "Translate, rotate, and scale handles for editing.",
+      "status": "VERIFIED"
+    },
+    {
+      "id": "C050",
+      "name": "Tilemap Grid",
+      "domain": "Spatial & Physics",
+      "domainIdx": 4,
+      "desc": "Discrete tiles, layering, and collision geometry.",
+      "status": "REGISTERED"
+    },
+    {
+      "id": "C051",
+      "name": "Director Craft Compiler",
+      "domain": "Visual & Media",
+      "domainIdx": 5,
+      "desc": "Locks shot setups, lens, and screen direction.",
+      "status": "SPECIFIED"
+    },
+    {
+      "id": "C052",
+      "name": "Camera Move Trajectory",
+      "domain": "Visual & Media",
+      "domainIdx": 5,
+      "desc": "Computes smooth pan, crane, dolly, and tracking curves.",
+      "status": "VERIFIED"
+    },
+    {
+      "id": "C053",
+      "name": "Multi-Angle Edit Plan",
+      "domain": "Visual & Media",
+      "domainIdx": 5,
+      "desc": "Enforces the 180-degree line across multi-camera cuts.",
+      "status": "REGISTERED"
+    },
+    {
+      "id": "C054",
+      "name": "Converging Cinema Montage",
+      "domain": "Visual & Media",
+      "domainIdx": 5,
+      "desc": "Compiles dual timelines converging on one moment.",
+      "status": "SPECIFIED"
+    },
+    {
+      "id": "C055",
+      "name": "Cartoon Show Bible",
+      "domain": "Visual & Media",
+      "domainIdx": 5,
+      "desc": "Locks character proportions, expressions, and palettes.",
+      "status": "VERIFIED"
+    },
+    {
+      "id": "C056",
+      "name": "Acting Realism Scene",
+      "domain": "Visual & Media",
+      "domainIdx": 5,
+      "desc": "Specifies micro-gestures, gaze, and vocal inflection.",
+      "status": "REGISTERED"
+    },
+    {
+      "id": "C057",
+      "name": "OTIO Track",
+      "domain": "Visual & Media",
+      "domainIdx": 5,
+      "desc": "Multi-track clips, markers, and timeline metadata.",
+      "status": "SPECIFIED"
+    },
+    {
+      "id": "C058",
+      "name": "Image Background Mask",
+      "domain": "Visual & Media",
+      "domainIdx": 5,
+      "desc": "Stores alpha mattes and depth from local extraction.",
+      "status": "VERIFIED"
+    },
+    {
+      "id": "C059",
+      "name": "Sprite Sheet Animation",
+      "domain": "Visual & Media",
+      "domainIdx": 5,
+      "desc": "Keyframe indices, durations, and loop behavior.",
+      "status": "REGISTERED"
+    },
+    {
+      "id": "C060",
+      "name": "ASCII Video Slot",
+      "domain": "Visual & Media",
+      "domainIdx": 5,
+      "desc": "Terminal character grid for frame luminance.",
+      "status": "SPECIFIED"
+    },
+    {
+      "id": "C061",
+      "name": "Audio Loop Buffer",
+      "domain": "Audio & Signal",
+      "domainIdx": 6,
+      "desc": "Synchronized circular buffer for real-time capture.",
+      "status": "VERIFIED"
+    },
+    {
+      "id": "C062",
+      "name": "Stereo Matrix Splitter",
+      "domain": "Audio & Signal",
+      "domainIdx": 6,
+      "desc": "Mid/side and left/right channel decomposition.",
+      "status": "REGISTERED"
+    },
+    {
+      "id": "C063",
+      "name": "Centisecond SFX Track",
+      "domain": "Audio & Signal",
+      "domainIdx": 6,
+      "desc": "Audio cues synced to 10ms precision.",
+      "status": "SPECIFIED"
+    },
+    {
+      "id": "C064",
+      "name": "Device Capture Port",
+      "domain": "Audio & Signal",
+      "domainIdx": 6,
+      "desc": "Hardware bindings for audio interfaces.",
+      "status": "VERIFIED"
+    },
+    {
+      "id": "C065",
+      "name": "Synthesizer Voice",
+      "domain": "Audio & Signal",
+      "domainIdx": 6,
+      "desc": "Oscillator, ADSR, and filter configuration.",
+      "status": "REGISTERED"
+    },
+    {
+      "id": "C066",
+      "name": "Speech-to-Text Stream",
+      "domain": "Audio & Signal",
+      "domainIdx": 6,
+      "desc": "Real-time STT audio buffer with tokenized output.",
+      "status": "SPECIFIED"
+    },
+    {
+      "id": "C067",
+      "name": "Text-to-Speech Phoneme",
+      "domain": "Audio & Signal",
+      "domainIdx": 6,
+      "desc": "Phoneme mapping and pitch for local voice synthesis.",
+      "status": "VERIFIED"
+    },
+    {
+      "id": "C068",
+      "name": "Acoustic Environment",
+      "domain": "Audio & Signal",
+      "domainIdx": 6,
+      "desc": "Room impulse response, reverb, and spatial panning.",
+      "status": "REGISTERED"
+    },
+    {
+      "id": "C069",
+      "name": "Audio Spectrogram",
+      "domain": "Audio & Signal",
+      "domainIdx": 6,
+      "desc": "FFT bins for visualizers and beat detection.",
+      "status": "SPECIFIED"
+    },
+    {
+      "id": "C070",
+      "name": "Beat Clock Sync",
+      "domain": "Audio & Signal",
+      "domainIdx": 6,
+      "desc": "Master MIDI/BPM pulse for collaborative jams.",
+      "status": "VERIFIED"
+    },
+    {
+      "id": "C071",
+      "name": "Byte Entropy Profile",
+      "domain": "Reverse Engineering",
+      "domainIdx": 7,
+      "desc": "Sliding Shannon entropy curve over binary files.",
+      "status": "REGISTERED"
+    },
+    {
+      "id": "C072",
+      "name": "Binary Header Inspector",
+      "domain": "Reverse Engineering",
+      "domainIdx": 7,
+      "desc": "Parses PE/ELF/Mach-O headers and imports.",
+      "status": "SPECIFIED"
+    },
+    {
+      "id": "C073",
+      "name": "JS AST Scanner",
+      "domain": "Reverse Engineering",
+      "domainIdx": 7,
+      "desc": "Extracts functions, endpoints, and webpack modules.",
+      "status": "VERIFIED"
+    },
+    {
+      "id": "C074",
+      "name": "Ghidra Bridge",
+      "domain": "Reverse Engineering",
+      "domainIdx": 7,
+      "desc": "Interface to headless decompilation for C pseudo-code.",
+      "status": "REGISTERED"
+    },
+    {
+      "id": "C075",
+      "name": "Disassembly Chunk",
+      "domain": "Reverse Engineering",
+      "domainIdx": 7,
+      "desc": "Linear assembly stream with register analysis.",
+      "status": "SPECIFIED"
+    },
+    {
+      "id": "C076",
+      "name": "Import/Export Hash",
+      "domain": "Reverse Engineering",
+      "domainIdx": 7,
+      "desc": "Imphash and export hash for family classification.",
+      "status": "VERIFIED"
+    },
+    {
+      "id": "C077",
+      "name": "Strings Extractor",
+      "domain": "Reverse Engineering",
+      "domainIdx": 7,
+      "desc": "Filtered ASCII, UTF-8, and UTF-16 strings.",
+      "status": "REGISTERED"
+    },
+    {
+      "id": "C078",
+      "name": "Firmware Unpacker",
+      "domain": "Reverse Engineering",
+      "domainIdx": 7,
+      "desc": "SquashFS, U-Boot, and device-tree boundaries.",
+      "status": "SPECIFIED"
+    },
+    {
+      "id": "C079",
+      "name": "Vulnerability Pattern",
+      "domain": "Reverse Engineering",
+      "domainIdx": 7,
+      "desc": "AST matcher for overflows, hardcoded keys, format bugs.",
+      "status": "VERIFIED"
+    },
+    {
+      "id": "C080",
+      "name": "Deduplicated Evidence Bank",
+      "domain": "Reverse Engineering",
+      "domainIdx": 7,
+      "desc": "Merkle-indexed decompiled functions and hashes.",
+      "status": "REGISTERED"
+    },
+    {
+      "id": "C081",
+      "name": "Secure Enclave Crypto",
+      "domain": "iOS / Edge",
+      "domainIdx": 8,
+      "desc": "Ed25519 signing delegated to Apple Secure Enclave.",
+      "status": "SPECIFIED"
+    },
+    {
+      "id": "C082",
+      "name": "Metal Shader Pipeline",
+      "domain": "iOS / Edge",
+      "domainIdx": 8,
+      "desc": "Compiled MSL compute pipelines for GPU tensors.",
+      "status": "VERIFIED"
+    },
+    {
+      "id": "C083",
+      "name": "CoreML Inference Slot",
+      "domain": "iOS / Edge",
+      "domainIdx": 8,
+      "desc": "ANE quantized CoreML model execution runner.",
+      "status": "REGISTERED"
+    },
+    {
+      "id": "C084",
+      "name": "App Intents Siri Bridge",
+      "domain": "iOS / Edge",
+      "domainIdx": 8,
+      "desc": "Exposes skills to Siri, Shortcuts, and Action Button.",
+      "status": "SPECIFIED"
+    },
+    {
+      "id": "C085",
+      "name": "Background Tasks Scheduler",
+      "domain": "iOS / Edge",
+      "domainIdx": 8,
+      "desc": "BG refresh and processing task manager.",
+      "status": "VERIFIED"
+    },
+    {
+      "id": "C086",
+      "name": "Haptic Feedback",
+      "domain": "iOS / Edge",
+      "domainIdx": 8,
+      "desc": "Transient and continuous CoreHaptics profiles.",
+      "status": "REGISTERED"
+    },
+    {
+      "id": "C087",
+      "name": "AVFoundation Camera Feed",
+      "domain": "iOS / Edge",
+      "domainIdx": 8,
+      "desc": "Low-latency camera frame buffer for local vision.",
+      "status": "SPECIFIED"
+    },
+    {
+      "id": "C088",
+      "name": "Network Mesh Relay",
+      "domain": "iOS / Edge",
+      "domainIdx": 8,
+      "desc": "Native peer-to-peer WebSocket and Bonjour discovery.",
+      "status": "VERIFIED"
+    },
+    {
+      "id": "C089",
+      "name": "CoreData Persistence",
+      "domain": "iOS / Edge",
+      "domainIdx": 8,
+      "desc": "SQLite/CoreData encrypted store for offline memory.",
+      "status": "REGISTERED"
+    },
+    {
+      "id": "C090",
+      "name": "Biometric Auth Gate",
+      "domain": "iOS / Edge",
+      "domainIdx": 8,
+      "desc": "FaceID / TouchID gate for sensitive executions.",
+      "status": "SPECIFIED"
+    },
+    {
+      "id": "C091",
+      "name": "Client Discovery Brief",
+      "domain": "Production & Agency",
+      "domainIdx": 9,
+      "desc": "Parsed requirements, audience, and constraints.",
+      "status": "VERIFIED"
+    },
+    {
+      "id": "C092",
+      "name": "Agency Quote Calculator",
+      "domain": "Production & Agency",
+      "domainIdx": 9,
+      "desc": "Deterministic pricing from complexity and compute.",
+      "status": "REGISTERED"
+    },
+    {
+      "id": "C093",
+      "name": "Premiere Review Portal",
+      "domain": "Production & Agency",
+      "domainIdx": 9,
+      "desc": "Secure portal for stakeholder video review.",
+      "status": "SPECIFIED"
+    },
+    {
+      "id": "C094",
+      "name": "Timeline Revision Triage",
+      "domain": "Production & Agency",
+      "domainIdx": 9,
+      "desc": "Maps client feedback to exact timecodes.",
+      "status": "VERIFIED"
+    },
+    {
+      "id": "C095",
+      "name": "Rights Clearance Audit",
+      "domain": "Production & Agency",
+      "domainIdx": 9,
+      "desc": "Clearance matrix for likeness, trademark, and music.",
+      "status": "REGISTERED"
+    },
+    {
+      "id": "C096",
+      "name": "Brand-Safe Prompt Rewriter",
+      "domain": "Production & Agency",
+      "domainIdx": 9,
+      "desc": "Strips protected IP and trademarked styles.",
+      "status": "SPECIFIED"
+    },
+    {
+      "id": "C097",
+      "name": "Deliverable Verification Gate",
+      "domain": "Production & Agency",
+      "domainIdx": 9,
+      "desc": "Checks deliverables against acceptance criteria.",
+      "status": "VERIFIED"
+    },
+    {
+      "id": "C098",
+      "name": "Telemetry Sanitizer",
+      "domain": "Production & Agency",
+      "domainIdx": 9,
+      "desc": "Redacts filenames and tokens from error reports.",
+      "status": "REGISTERED"
+    },
+    {
+      "id": "C099",
+      "name": "SLA Timer",
+      "domain": "Production & Agency",
+      "domainIdx": 9,
+      "desc": "Monitors milestones and response guarantees.",
+      "status": "SPECIFIED"
+    },
+    {
+      "id": "C100",
+      "name": "Autonomous Team Orchestrator",
+      "domain": "Production & Agency",
+      "domainIdx": 9,
+      "desc": "Coordinates team slots, queues, and dispatch.",
+      "status": "VERIFIED"
+    }
+  ]
+}
