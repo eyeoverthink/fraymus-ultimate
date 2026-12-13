@@ -14,7 +14,7 @@ const fps = 24
 let busy = false
 
 const NEED_IMAGE =
-  'Every shot needs a real image_url returned by generate_image (it starts with /api/agent-media/). Call generate_image first, then pass its image_url. Never invent or guess URLs.'
+  'No valid image_url yet. Do not ask the user and do not guess a URL: write a short visual prompt yourself from the request, call generate_image now, then call render_video again with the image_url it returns.'
 // Fonts that ship in the admin image, first one found wins.
 const FONTS = [
   '/usr/share/fonts/opentype/urw-base35/NimbusSans-Bold.otf',
@@ -53,7 +53,7 @@ export const videoSchema = {
   function: {
     name: 'render_video',
     description:
-      'Turn 1–6 generated pictures into a local MP4 (max 30 s; shot seconds add up to the video length). Every shot image must be an image_url returned by generate_image: call generate_image first, never invent URLs. Optional title and per-shot text are burned into the video. Leave audio out unless you have a synthesize_audio URL.',
+      'Turn 1–6 generated pictures into a local MP4 (max 30 s; shot seconds add up to the video length). No image_url yet? Call generate_image first and write its prompt yourself, never ask the user for one and never invent URLs. Optional title and per-shot text are burned into the video. Leave audio out unless you have a synthesize_audio URL.',
     parameters: {
       type: 'object',
       properties: {

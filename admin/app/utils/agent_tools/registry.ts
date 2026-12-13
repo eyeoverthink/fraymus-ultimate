@@ -384,7 +384,7 @@ export function agentSystemPrompt(now: Date = new Date(), opts: PromptOptions = 
     synthesize_audio:
       'synthesize_audio(text): reads text aloud with the local voice (Kokoro, or Piper), offline. A player appears under your answer by itself.',
     render_video:
-      'render_video(shots, title?, format?, audio?): cut 1–6 pictures into a verified MP4 with pan/zoom, an optional burned-in title and per-shot text. Make the pictures with generate_image first and pass its exact image_url values (reuse one for several shots); never invent URLs. Leave audio out unless you have a synthesize_audio URL.',
+      'render_video(shots, title?, format?, audio?): cut 1–6 pictures into a verified MP4 with pan/zoom, an optional burned-in title and per-shot text. Call generate_image first (write the picture prompt yourself; do not ask the user) and pass its exact image_url values (reuse one for several shots); never invent URLs. Leave audio out unless you have a synthesize_audio URL.',
     generate_video:
       'generate_video(prompt, seed?): create one moving shot with the configured ComfyUI workflow. Describe action, framing and camera movement. Return only verified results.',
     analyze_image: `analyze_image(image, question?): asks the local vision model (${opts.visionModel ?? 'vision model'}) about an image: "upload:1" for the first image attached to this message, or a generated image's /api/agent-media/ URL. Call it before saying anything about what an image shows.`,
