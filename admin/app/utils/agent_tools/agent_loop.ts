@@ -57,8 +57,16 @@ export type ToolArtifact = { kind: 'image' | 'audio' | 'video'; url: string; alt
 
 export type ToolHandler = (
   args: Record<string, unknown>,
-  ctx: { signal?: AbortSignal }
+  /** request: the latest user message, for tools that read intent from it (render_video's caption fallback). */
+  ctx: { signal?: AbortSignal; request?: string }
 ) => Promise<ToolResult>
+
+/** The text of the latest user message, if any. */
+export function latestUserText(messages: LoopMessage[]): string | undefined {
+  for (let i = messages.length - 1; i >= 0; i--)
+    if (messages[i].role === 'user' && typeof messages[i].content === 'string') return messages[i].content
+  return undefined
+}
 
 export type ToolEvent = {
   toolEvent: {
@@ -122,7 +130,8 @@ async function runTool(
   tools: Record<string, ToolHandler>,
   name: string,
   args: Record<string, unknown>,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  request?: string
 ): Promise<ToolResult> {
   const handler = Object.prototype.hasOwnProperty.call(tools, name) ? tools[name] : undefined
   if (!handler) {
@@ -133,7 +142,7 @@ async function runTool(
     }
   }
   try {
-    return await handler(args, { signal })
+    return await handler(args, { signal, request })
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err)
     return {
@@ -235,7 +244,7 @@ export async function* runAgentLoop(opts: AgentLoopOptions): AsyncGenerator<Loop
           summary: `${name}(${describeArgs(args)})`,
         },
       }
-      const result = await runTool(opts.tools, name, args, opts.signal)
+      const result = await runTool(opts.tools, name, args, opts.signal, latestUserText(messages))
       yield {
         toolEvent: {
           phase: 'result',

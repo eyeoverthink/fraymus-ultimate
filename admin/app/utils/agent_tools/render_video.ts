@@ -116,31 +116,77 @@ type Board = ReturnType<typeof storyboard>
 
 // ---- auto-chain: shots without a usable image get one drawn by generate_image (see auto_chain.ts) ----
 
-const dims = { portrait: [704, 1280], landscape: [1280, 704], square: [1024, 1024] } as const
+// SDXL's own portrait/landscape buckets: off-bucket sizes (704×1280) tend to give doubled or merged figures.
+const dims = { portrait: [768, 1344], landscape: [1344, 768], square: [1024, 1024] } as const
+const NEGATIVE =
+  'blurry, low quality, distorted, watermark, text, collage, split screen, multiple panels, diptych, duplicate'
+const FRAMINGS = ['wide shot', 'close-up', 'different angle', 'medium shot', 'detail shot', 'overhead view']
 const num = (v: unknown) => (typeof v === 'string' && /^\d+$/.test(v.trim()) ? Number(v) : v)
 const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n))
-
-/** One picture shortcut (prompt/text/seconds at the top) becomes shots; missing seconds are filled to fit the length. */
-export function expandShots(args: Record<string, unknown>): Record<string, unknown> {
-  const total = clamp(Math.round(Number(num(args.seconds))) || 10, 1, 30)
-  const given = Array.isArray(args.shots) && args.shots.length ? args.shots : null
-  let shots: Array<Record<string, unknown>>
-  if (given) shots = given.map((s) => (s && typeof s === 'object' ? { ...(s as object) } : {}))
-  else
-    shots = Array.from({ length: Math.ceil(total / 10) }, (_, i, n = Math.ceil(total / 10)) => ({
-      prompt: args.prompt,
-      text: args.text,
-      seconds: i < n - 1 ? 10 : total - 10 * i,
-      motion: i % 2 ? 'pull_out' : 'push_in',
-    }))
-  const each = clamp(Math.round(total / shots.length), 1, 10)
-  for (const s of shots) s.seconds = s.seconds === undefined ? each : num(s.seconds)
-  return { ...args, shots }
-}
 
 const usableImage = (v: unknown) => {
   const name = mediaAsset(v, 'image')
   return !!name && existsSync(join(mediaDir(), name))
+}
+
+function derivedPrompt(title: unknown, text: unknown): string | undefined {
+  const subject = [cleanText(title, 80), cleanText(text, 120)].filter(Boolean).join(' - ')
+  return subject ? 'Cinematic background image, vivid colors, soft lighting, no lettering, evoking: ' + subject : undefined
+}
+
+/** "a video that says hello from Fraymus, with ..." -> "hello from Fraymus" (short phrase only). */
+export function sayPhrase(request?: string): string | undefined {
+  if (!request) return undefined
+  const m = /\b(?:that says|saying|says|say|reads|with the (?:text|caption|words?))\s+["“']?([^"”'\n.,!?;:]{2,60})/i.exec(request)
+  return m ? cleanText(m[1], 60) : undefined
+}
+
+/**
+ * Turns the model's arguments into shots before the auto-chain runs:
+ * - the one-picture shortcut (prompt/text at the top) becomes 2+ shots when the video is 6 s or longer, so there is a cut;
+ * - missing seconds are filled so the shots add up to the requested length (10 s by default, at most 10 s per shot);
+ * - with no caption anywhere, a short phrase the user asked the video to say becomes the caption;
+ * - shots that need a picture and share a prompt get a different framing each, so every shot gets its own image
+ *   (the chain only reuses an image when the prompts are truly identical, or when the same image_url is passed).
+ */
+export function expandShots(args: Record<string, unknown>, ctx: { request?: string } = {}): Record<string, unknown> {
+  const total = clamp(Math.round(Number(num(args.seconds))) || 10, 1, 30)
+  const given = Array.isArray(args.shots) && args.shots.length ? args.shots : null
+  let shots: Array<Record<string, unknown>>
+  if (given) shots = given.map((s) => (s && typeof s === 'object' ? { ...(s as object) } : {}))
+  else {
+    const n = total >= 6 ? Math.max(2, Math.ceil(total / 10)) : 1
+    shots = Array.from({ length: n }, (_, i) => ({
+      prompt: args.prompt,
+      text: args.text,
+      motion: i % 2 ? 'pull_out' : 'push_in',
+    }))
+  }
+  for (const s of shots) if (s.seconds !== undefined) s.seconds = num(s.seconds)
+  const open = shots.filter((s) => s.seconds === undefined)
+  if (open.length) {
+    const fixed = shots.reduce((a, s) => a + (typeof s.seconds === 'number' ? s.seconds : 0), 0)
+    const left = Math.max(open.length, total - fixed)
+    open.forEach((s, i) => {
+      s.seconds = clamp(Math.floor(left / open.length) + (i < left % open.length ? 1 : 0), 1, 10)
+    })
+  }
+  const phrase = cleanText(args.text, 120) ?? sayPhrase(ctx.request)
+  if (phrase && !shots.some((s) => cleanText(s.text, 120))) for (const s of shots) s.text = phrase
+  const base = cleanText(args.prompt, 300)
+  const wanted = shots.map((s) =>
+    usableImage(s.image) ? undefined : (cleanText(s.prompt, 300) ?? base ?? derivedPrompt(args.title, s.text))
+  )
+  const count = new Map<string, number>()
+  for (const p of wanted) if (p) count.set(p, (count.get(p) ?? 0) + 1)
+  const seen = new Map<string, number>()
+  wanted.forEach((p, i) => {
+    if (!p) return
+    const k = seen.get(p) ?? 0
+    seen.set(p, k + 1)
+    shots[i].prompt = (count.get(p) ?? 0) > 1 ? p + ', ' + FRAMINGS[k % FRAMINGS.length] : p
+  })
+  return { ...args, shots }
 }
 
 export const videoChain: ChainSpec = {
@@ -151,16 +197,11 @@ export const videoChain: ChainSpec = {
       field: 'image',
       valid: usableImage,
       from: 'prompt',
-      derive: (item, args) => {
-        const subject = [cleanText(args.title, 80), cleanText(item.text, 120)].filter(Boolean).join(' - ')
-        return subject
-          ? 'Cinematic background image, vivid colors, soft lighting, no lettering, evoking: ' + subject
-          : undefined
-      },
+      derive: (item, args) => derivedPrompt(args.title, item.text),
       provider: 'generate_image',
       providerArgs: (prompt, args) => {
         const [width, height] = dims[(typeof args.format === 'string' && args.format in dims ? args.format : 'landscape') as keyof typeof dims]
-        return { prompt, width, height, steps: 20 }
+        return { prompt, negative_prompt: NEGATIVE, width, height, steps: 20 }
       },
       pick: (r) => {
         try {
