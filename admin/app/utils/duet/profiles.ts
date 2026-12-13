@@ -47,7 +47,7 @@ export function permitsTool(
   name: string,
   mcpReadOnly: Record<string, string[]>
 ) {
-  const reference = ['query_knowledge_base', 'read_skill'].includes(name)
+  const reference = ['query_knowledge_base', 'read_skill', 'list_capabilities'].includes(name)
   const research = reference || ['web_search', 'browse_url'].includes(name)
   if (policy.mode === 'plan') return reference
   switch (policy.profile) {

@@ -108,6 +108,8 @@ RUN echo "{\"version\":\"${VERSION}\"}" > /app/version.json
 # Copy docs and README for access within the container
 COPY admin/docs /app/docs
 COPY README.md /app/README.md
+# Maestro seed skills: copied into the live workspace at startup only when missing (never overwrites)
+COPY install/sandbox/workspace/skills /opt/fraymus-seed/skills
 
 # Empty Calibre library, seeded into storage/books on Calibre-Web install
 # (see DockerService._runPreinstallActions__CalibreWeb)

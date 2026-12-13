@@ -172,7 +172,8 @@ export type MaestroContext = {
 /** The extra system block for one turn: AGENTS.md, the skill catalog, and every @mentioned skill in full. */
 export async function buildMaestroContext(
   latestUserMessage: string,
-  root = adminWorkspace()
+  root = adminWorkspace(),
+  opts: { tools?: readonly string[] } = {}
 ): Promise<MaestroContext> {
   const ctx: MaestroContext = { system: '', loaded: [], refused: [], agentsMd: null }
   const parts: string[] = []
@@ -186,6 +187,16 @@ export async function buildMaestroContext(
     parts.push(
       '## MAESTRO SKILLS (/work/skills; load one with read_skill(name), or the user writes @name)',
       ...catalog.map((s) => `- ${s.name}: ${s.description}`),
+      ''
+    )
+  }
+  if (opts.tools?.length) {
+    parts.push(
+      '## FINDING SKILLS AND TOOLS',
+      'Tools in this chat (call them directly; they are not skills): ' + opts.tools.join(', ') + '.',
+      'Only the skills listed above exist. If you are unsure of a name, call list_capabilities (it lists every skill ' +
+        'and tool, one line each) instead of guessing; read_skill also resolves common aliases ' +
+        '(image-creation -> creative-media) and suggests the closest matches for unknown names.',
       ''
     )
   }

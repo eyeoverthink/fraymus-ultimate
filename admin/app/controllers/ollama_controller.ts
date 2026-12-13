@@ -34,8 +34,8 @@ import { runAgentLoop, type LoopMessage, type ToolEvent } from '../utils/agent_t
 import {
   READ_SKILL_SCHEMA,
   buildMaestroContext,
-  readSkillTool,
 } from '../utils/agent_tools/maestro_skills.js'
+import { LIST_CAPABILITIES_SCHEMA, addDiscoveryTools } from '../utils/agent_tools/skill_discovery.js'
 import { workspaceActive } from '../utils/agent_tools/sandbox_env.js'
 import {
   agentSystemPrompt,
@@ -585,10 +585,13 @@ export default class OllamaController {
     // and read_skill for on-demand loads (only when the persistent workspace is mounted)
     let loopMessages = request.messages as unknown as LoopMessage[]
     if (workspaceActive()) {
-      tools.read_skill = readSkillTool()
-      schemas.push(READ_SKILL_SCHEMA)
+      schemas.push(READ_SKILL_SCHEMA, LIST_CAPABILITIES_SCHEMA)
+      // read_skill with aliases + closest matches, list_capabilities, and hidden listing aliases (tool_discovery...)
+      addDiscoveryTools(tools, schemas, { hiddenAliases: true })
       const lastUser = [...loopMessages].reverse().find((m) => m.role === 'user')
-      const mctx = await buildMaestroContext(String(lastUser?.content ?? '')).catch(() => null)
+      const mctx = await buildMaestroContext(String(lastUser?.content ?? ''), undefined, {
+        tools: schemas.map((x: any) => x?.function?.name).filter(Boolean),
+      }).catch(() => null)
       if (mctx?.system) {
         const at = loopMessages.findIndex((m) => m.role !== 'system')
         const idx = at < 0 ? loopMessages.length : at

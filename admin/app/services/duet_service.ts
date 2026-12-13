@@ -31,8 +31,8 @@ import { workspaceActive } from '../utils/agent_tools/sandbox_env.js'
 import {
   buildMaestroContext,
   READ_SKILL_SCHEMA,
-  readSkillTool,
 } from '../utils/agent_tools/maestro_skills.js'
+import { LIST_CAPABILITIES_SCHEMA, addDiscoveryTools } from '../utils/agent_tools/skill_discovery.js'
 import { gatewayChat, gatewayModel } from '../utils/duet/gateway.js'
 import { permitsTool, type JobPolicy } from '../utils/duet/profiles.js'
 import { loadMcpConfig, mcpToolHandlers, qualifiedName } from '../utils/agent_tools/mcp_client.js'
@@ -210,13 +210,15 @@ export class DuetService {
     ]
     let context = ''
     if (workspaceActive()) {
-      tools.read_skill = readSkillTool()
-      schemas.push(READ_SKILL_SCHEMA)
+      schemas.push(READ_SKILL_SCHEMA, LIST_CAPABILITIES_SCHEMA)
+      addDiscoveryTools(tools, schemas)
       if (policy.gatewayModel)
         context =
           'Use read_skill for a user-requested @skill-name before acting. Each tool result requires human approval before execution.'
       else if (prompt) {
-        const workspace = await buildMaestroContext(prompt)
+        const workspace = await buildMaestroContext(prompt, undefined, {
+          tools: (schemas as any[]).map((x) => x?.function?.name).filter(Boolean),
+        })
         context = workspace.system
       }
     }
