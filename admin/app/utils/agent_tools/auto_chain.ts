@@ -44,7 +44,7 @@ export type ChainRule = {
 
 export type ChainSpec = {
   /** Optional shortcut expansion that runs first (for example a single prompt becomes one shot). */
-  prepare?: (args: Record<string, unknown>) => Record<string, unknown>
+  prepare?: (args: Record<string, unknown>, ctx: { request?: string }) => Record<string, unknown>
   rules: ChainRule[]
 }
 
@@ -64,9 +64,9 @@ export async function resolveChains(
   input: Record<string, unknown>,
   spec: ChainSpec,
   providers: Record<string, ToolHandler | undefined>,
-  ctx: { signal?: AbortSignal } = {}
+  ctx: { signal?: AbortSignal; request?: string } = {}
 ): Promise<{ args: Record<string, unknown> } | { failure: ToolResult }> {
-  let args = structuredClone(spec.prepare ? spec.prepare(input) : input)
+  let args = structuredClone(spec.prepare ? spec.prepare(input, ctx) : input)
   for (const rule of spec.rules) {
     const provider = providers[rule.provider]
     if (!provider) continue

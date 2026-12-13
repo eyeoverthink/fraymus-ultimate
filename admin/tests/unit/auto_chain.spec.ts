@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { resolveChains, withAutoChain, autoChainEnabled, type ChainSpec } from '../../app/utils/agent_tools/auto_chain.js'
 import type { ToolHandler, ToolResult } from '../../app/utils/agent_tools/agent_loop.js'
-import { expandShots, videoChain } from '../../app/utils/agent_tools/render_video.js'
+import { expandShots, sayPhrase, videoChain } from '../../app/utils/agent_tools/render_video.js'
 
 const ok = (url: string): ToolResult => ({ ok: true, content: JSON.stringify({ image_url: url }), summary: 'ok' })
 const spec: ChainSpec = {
@@ -102,19 +102,22 @@ test('render_video chain: one-picture shortcut, portrait size, invented URLs rep
     const calls: Array<Record<string, unknown>> = []
     const gen: ToolHandler = async (a) => (calls.push(a), ok('/api/agent-media/20261213-' + String(calls.length).padStart(16, '0') + '.png'))
     const one: any = await resolveChains({ prompt: 'a red apple', text: 'hello', title: 'Fraymus', seconds: '10', format: 'portrait' }, videoChain, { generate_image: gen })
-    assert.equal(one.args.shots.length, 1)
-    assert.equal(one.args.shots[0].seconds, 10)
-    assert.match(one.args.shots[0].image, /^\/api\/agent-media\//)
-    assert.deepEqual(calls[0], { prompt: 'a red apple', width: 704, height: 1280, steps: 20 })
+    assert.equal(one.args.shots.length, 2, 'a 10 s single picture becomes two shots with a cut')
+    assert.deepEqual(one.args.shots.map((s: any) => s.seconds), [5, 5])
+    assert.notEqual(one.args.shots[0].image, one.args.shots[1].image)
+    assert.deepEqual(calls.map((c) => c.prompt), ['a red apple, wide shot', 'a red apple, close-up'])
+    assert.deepEqual([calls[0].width, calls[0].height], [768, 1344])
+    assert.match(String(calls[0].negative_prompt), /split screen/)
+    calls.length = 0
     const mixed: any = await resolveChains(
       { title: 'Fraymus', shots: [{ image: keep, seconds: 4 }, { image: '/api/agent-media/1', prompt: 'a bridge', seconds: 3 }, { text: 'hello from Fraymus', seconds: 3 }] },
       videoChain,
       { generate_image: gen }
     )
     assert.equal(mixed.args.shots[0].image, keep)
-    assert.equal(calls[1].prompt, 'a bridge')
-    assert.match(String(calls[2].prompt), /Fraymus - hello from Fraymus/)
-    assert.deepEqual([calls[1].width, calls[1].height], [1280, 704])
+    assert.equal(calls[0].prompt, 'a bridge')
+    assert.match(String(calls[1].prompt), /Fraymus - hello from Fraymus/)
+    assert.deepEqual([calls[0].width, calls[0].height], [1344, 768])
     const none: any = await resolveChains({ shots: [{ image: 'https://x/y.png', seconds: 3 }] }, videoChain, { generate_image: gen })
     assert.equal(none.args.shots[0].image, 'https://x/y.png', 'nothing to go on: the tool reports it')
   } finally {
@@ -126,9 +129,23 @@ test('render_video chain: one-picture shortcut, portrait size, invented URLs rep
 
 test('expandShots splits long single pictures, fills missing seconds and coerces numeric strings', () => {
   const long: any = expandShots({ prompt: 'p', seconds: 25 })
-  assert.deepEqual(long.shots.map((s: any) => s.seconds), [10, 10, 5])
+  assert.deepEqual(long.shots.map((s: any) => s.seconds), [9, 8, 8])
+  assert.deepEqual(long.shots.map((s: any) => s.prompt), ['p, wide shot', 'p, close-up', 'p, different angle'])
   const filled: any = expandShots({ seconds: 10, shots: [{ prompt: 'a' }, { prompt: 'b', seconds: '4' }] })
-  assert.deepEqual(filled.shots.map((s: any) => s.seconds), [5, 4])
-  assert.equal((expandShots({ prompt: 'p' }) as any).shots[0].seconds, 10)
+  assert.deepEqual(filled.shots.map((s: any) => s.seconds), [6, 4])
+  assert.deepEqual(filled.shots.map((s: any) => s.prompt), ['a', 'b'], 'different prompts stay as they are')
+  assert.deepEqual((expandShots({ prompt: 'p', seconds: 4 }) as any).shots.map((s: any) => s.prompt), ['p'])
+  const same: any = expandShots({ shots: [{ prompt: 'beach' }, { prompt: 'beach' }] })
+  assert.deepEqual(same.shots.map((s: any) => s.prompt), ['beach, wide shot', 'beach, close-up'])
+})
+
+test('caption fallback uses a short phrase the user asked for, never overriding given text', () => {
+  const req = 'Make a 10 second vertical video that says hello from Fraymus, with the title Fraymus.'
+  assert.equal(sayPhrase(req), 'hello from Fraymus')
+  assert.equal(sayPhrase('make me a beach video'), undefined)
+  const a: any = expandShots({ prompt: 'hello from fraymus', title: 'Fraymus' }, { request: req })
+  assert.deepEqual(a.shots.map((s: any) => s.text), ['hello from Fraymus', 'hello from Fraymus'])
+  const b: any = expandShots({ shots: [{ prompt: 'x', text: 'mine' }, { prompt: 'y' }] }, { request: req })
+  assert.deepEqual(b.shots.map((s: any) => s.text), ['mine', undefined])
 })
 
