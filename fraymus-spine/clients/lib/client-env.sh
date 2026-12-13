@@ -26,7 +26,11 @@ if [[ -z "${FRAYMUS_MEMORY_API_KEY}" ]]; then
   echo "      Put it in ${FRAYMUS_MEMORY_ENV} (chmod 600), never in git." >&2
 fi
 
-PY="$(command -v python3 || command -v python || true)"
+# Pick a Python that actually runs (on Windows, python3 can be a Microsoft Store stub).
+PY=""
+for c in python3 python py; do
+  if command -v "$c" >/dev/null 2>&1 && "$c" -c "import sys" >/dev/null 2>&1; then PY="$(command -v "$c")"; break; fi
+done
 if [[ -z "${PY}" ]]; then echo "python3 is required" >&2; exit 1; fi
 
 # Back up a config file next to itself as <file>.bak-YYYYMMDD-HHMMSS before editing it.
