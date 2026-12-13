@@ -35,6 +35,7 @@ import {
   READ_SKILL_SCHEMA,
   buildMaestroContext,
 } from '../utils/agent_tools/maestro_skills.js'
+import { trimMcpSetup } from '../utils/agent_tools/mcp_trim.js'
 import { LIST_CAPABILITIES_SCHEMA, addDiscoveryTools } from '../utils/agent_tools/skill_discovery.js'
 import { workspaceActive } from '../utils/agent_tools/sandbox_env.js'
 import {
@@ -757,7 +758,8 @@ export default class OllamaController {
     return {
       names: availableToolNames(deps),
       deps,
-      mcp: await agentMcpSetup(),
+      // Maestro chat only (Duet is untouched): AGENT_MCP_TRIM / AGENT_MCP_COMPACT keep the tool list small for small windows
+      mcp: trimMcpSetup(await agentMcpSetup()),
       vision,
       visionModel: vision === 'helper' ? visionHelper! : undefined,
     }
