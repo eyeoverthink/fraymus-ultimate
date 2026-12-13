@@ -1,6 +1,7 @@
 """Isolated Git checkouts for software tasks. No remote push; no shared working tree."""
 from __future__ import annotations
 
+from html import escape
 import os
 from pathlib import Path
 import re
@@ -13,7 +14,7 @@ TASK = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 SAFE_PATH = re.compile(r"^(?!/)(?!.*(?:^|/)\.\.(?:/|$))[A-Za-z0-9._/-]+$")
 
 SPECS = {
-    "checkout": "{task} Create or reset an isolated task checkout.",
+    "checkout": "{task} Create or reopen an isolated task checkout.",
     "list_files": "{task,path?} List files under a task path.",
     "read_file": "{task,path} Read a UTF-8 text file from a task checkout.",
     "write_file": "{task,path,content} Write a new UTF-8 file (no overwrite).",
@@ -35,14 +36,13 @@ def git(cwd: Path, *args, input_text=None):
         "GIT_CONFIG_NOSYSTEM": "1",
         "GIT_TERMINAL_PROMPT": "0",
         "GIT_OPTIONAL_LOCKS": "0",
-        "HOME": str(cwd / ".git-home"),
-        "XDG_CONFIG_HOME": str(cwd / ".git-home"),
+        "GIT_CONFIG_GLOBAL": os.devnull,
     }
-    (cwd / ".git-home").mkdir(exist_ok=True)
     proc = subprocess.run(
         ["git", "-c", "safe.directory=*", "-c", "core.hooksPath=/dev/null",
+         "-c", "user.name=Fraymus Duet", "-c", "user.email=duet@local",
          "-c", "protocol.file.allow=always", *args],
-        cwd=cwd, env=env, input=input_text, capture_output=True, text=True, timeout=60,
+        cwd=cwd, env=env, input=input_text, capture_output=True, text=True, encoding="utf8", errors="replace", timeout=60,
     )
     require(proc.returncode == 0, (proc.stderr or proc.stdout or "git failed")[-600:])
     return proc.stdout
@@ -71,27 +71,21 @@ def ensure_checkout(root: Path, name: str, repo: Path | None, cancelled: Callabl
         return folder
     tmp = Path(tempfile.mkdtemp(prefix="fraymus-co-", dir=str(tasks)))
     try:
-        if repo and (repo / ".git").exists():
+        src = tmp / "src"
+        if repo:
+            require((repo / ".git").exists(), "Local source checkout unavailable")
             # Local clone without remotes / hooks / shared worktree.
-            git(repo, "clone", "--local", "--no-hardlinks", str(repo), str(tmp / "src"))
-            src = tmp / "src"
+            git(tmp, "clone", "--no-local", "--single-branch", str(repo), str(src))
             git(src, "remote", "remove", "origin")
-            # Detach from alternates if any
-            alt = src / ".git" / "objects" / "info" / "alternates"
-            if alt.exists():
-                alt.unlink()
-            os.replace(src, folder)
         else:
-            folder.mkdir()
-            git(folder, "init")
-            git(folder, "config", "user.email", "duet@local")
-            git(folder, "config", "user.name", "Fraymus Duet")
-            (folder / "README.md").write_text(f"# Task {name}\n", "utf8")
-            git(folder, "add", "README.md")
-            git(folder, "commit", "-m", "seed")
-        # Record base for diffs
-        head = git(folder, "rev-parse", "HEAD").strip()
-        (folder / ".fraymus-base").write_text(head, "utf8")
+            src.mkdir()
+            git(src, "init")
+            (src / "README.md").write_text(f"# Task {name}\n", "utf8")
+            git(src, "add", "README.md")
+            git(src, "commit", "-m", "seed")
+        head = git(src, "rev-parse", "HEAD").strip()
+        (src / ".git" / "fraymus-base").write_text(head, "utf8")
+        os.replace(src, folder)
         return folder
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
@@ -130,7 +124,7 @@ def offline_test(folder: Path) -> dict:
     checks = []
     ok = True
     for path in folder.rglob("*"):
-        if not path.is_file() or ".git" in path.parts:
+        if not path.is_file() or path.is_symlink() or ".git" in path.parts:
             continue
         rel = path.relative_to(folder).as_posix()
         if path.suffix.lower() == ".py":
@@ -161,9 +155,17 @@ def offline_test(folder: Path) -> dict:
     return {"ok": ok, "checks": checks[:200]}
 
 
+def commit_files(folder, message, *paths):
+    git(folder, "add", "--", *paths)
+    if git(folder, "diff", "--cached", "--name-only", "--", *paths).strip():
+        git(folder, "commit", "-m", message, "--", *paths)
+    return git(folder, "rev-parse", "HEAD").strip()
+
+
 def landing_page(folder: Path, title: str, body: str) -> dict:
     require(isinstance(title, str) and 0 < len(title.strip()) <= 120, "Invalid title")
     require(isinstance(body, str) and 0 < len(body.strip()) <= 4000, "Invalid body")
+    title, body = escape(title), escape(body)
     html = f"""<!doctype html>
 <html lang="en">
 <head>
@@ -176,7 +178,7 @@ def landing_page(folder: Path, title: str, body: str) -> dict:
   <main>
     <p class="brand">Fraymus</p>
     <h1>{title.strip()}</h1>
-    <p class="lede">{body.strip()}</p>
+    <p id="brief" class="lede">{body.strip()}</p>
     <p><a class="cta" href="#brief">Open the brief</a></p>
   </main>
 </body>
@@ -190,15 +192,10 @@ main{max-width:40rem;margin:0 auto;padding:18vh 1.5rem}
 h1{font:clamp(2.4rem,6vw,4rem)/1.05 "Palatino Linotype",Palatino,serif;margin:.4rem 0 1rem}
 .lede{opacity:.9;max-width:34ch}.cta{color:var(--ink);background:var(--accent);padding:.7rem 1rem;text-decoration:none;border-radius:999px;display:inline-block}
 """
-    (folder / "index.html").write_text(html, "utf8")
-    (folder / "styles.css").write_text(css, "utf8")
-    git(folder, "add", "index.html", "styles.css")
-    # commit may be empty if identical
-    try:
-        git(folder, "commit", "-m", "landing page")
-    except ValueError:
-        pass
-    return {"files": ["index.html", "styles.css"]}
+    safe_file(folder, "index.html").write_text(html, "utf8")
+    safe_file(folder, "styles.css").write_text(css, "utf8")
+    files = ["index.html", "styles.css"]
+    return {"files": files, "head": commit_files(folder, "landing page", *files)}
 
 
 def execute(root: Path, name: str, args: dict, cancelled: Callable[[], bool], repo: Path | None = None) -> dict:
@@ -233,17 +230,16 @@ def execute(root: Path, name: str, args: dict, cancelled: Callable[[], bool], re
         else:
             require(path.is_file(), "File not found")
         path.write_text(content, "utf8")
-        git(folder, "add", args["path"])
-        try:
-            git(folder, "commit", "-m", f"{name} {args['path']}")
-        except ValueError:
-            pass
-        return {"task": task, "path": args["path"], "bytes": len(content.encode())}
+        head = commit_files(folder, f"{name} {args['path']}", args["path"])
+        return {"task": task, "path": args["path"], "bytes": len(content.encode()), "head": head}
 
     if name == "diff":
-        base = (folder / ".fraymus-base").read_text("utf8").strip()
+        marker = folder / ".git" / "fraymus-base"
+        base = (marker if marker.exists() else folder / ".fraymus-base").read_text("utf8").strip()
+        require(re.fullmatch(r"[0-9a-f]{40,64}", base), "Invalid task base")
         text = git(folder, "diff", "--stat", base) + "\n" + git(folder, "diff", base)
-        return {"task": task, "diff": text[:100_000], "base": base}
+        return {"task": task, "diff": text[:100_000], "base": base, "truncated": len(text) > 100_000,
+                "head": git(folder, "rev-parse", "HEAD").strip()}
 
     if name == "test":
         return {"task": task, **offline_test(folder)}
@@ -253,6 +249,6 @@ def execute(root: Path, name: str, args: dict, cancelled: Callable[[], bool], re
         created = landing_page(folder, args["title"], args["body"])
         tests = offline_test(folder)
         diff = execute(root, "diff", {"task": task}, cancelled, repo)
-        return {"task": task, **created, "tests": tests, "diff": diff["diff"]}
+        return {**diff, **created, "tests": tests}
 
     raise ValueError(f"Unknown coding tool: {name}")
