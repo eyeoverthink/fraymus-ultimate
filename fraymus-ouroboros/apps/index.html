@@ -114,11 +114,22 @@
           <button type="button" class="tab active" data-tab="jobs">Activity</button>
           <button type="button" class="tab" data-tab="versions">Versions</button>
           <button type="button" class="tab" data-tab="tools">Tools</button>
+          <button type="button" class="tab" data-tab="factory">Factory</button>
           <button type="button" class="tab" data-tab="code">Code</button>
         </div>
         <div id="tab-jobs" class="tabpane active"></div>
         <div id="tab-versions" class="tabpane"></div>
         <div id="tab-tools" class="tabpane"></div>
+        <div id="tab-factory" class="tabpane">
+          <div class="factory-actions">
+            <button type="button" id="fx-components" class="ghost">List components</button>
+            <button type="button" id="fx-personas" class="ghost">List personas</button>
+            <button type="button" id="fx-hermes" class="ghost">Hermes overview</button>
+            <button type="button" id="fx-rsi" class="ghost">RSI state</button>
+            <button type="button" id="fx-evolve" class="ghost">RSI evolve</button>
+          </div>
+          <pre id="factory-out" class="meta">Phase 2 factory tools: forge · persona · Hermes · RSI</pre>
+        </div>
         <div id="tab-code" class="tabpane"></div>
       </div>
     </section>

@@ -13,17 +13,23 @@ import uuid
 
 from spine import inference
 
-READ = {"list_files", "read_file", "diff", "list_tools", "project_info", "read_sources"}
-ALWAYS_ASK = {"promote_tool", "rollback_tool", "research", "gateway_review", "mcp_call"}
+READ = {"list_files", "read_file", "diff", "list_tools", "project_info", "read_sources",
+        "list_components", "compose_components", "list_personas", "persona_export",
+        "hermes_kit", "verbal_brief", "rsi_state"}
+ALWAYS_ASK = {"promote_tool", "rollback_tool", "rsi_rollback", "research", "gateway_review", "mcp_call"}
 WRITE = {"checkout", "write_file", "edit_file", "test", "landing_page", "run_process",
-         "propose_tool", "evaluate_tool", "save_source", "save_script", "render_video"}
+         "propose_tool", "evaluate_tool", "save_source", "save_script", "render_video", "rsi_evolve"}
 PROFILES = {
     "duet": None,
-    "dot": {"project_info", "read_sources", "save_script", "render_video", "consult", "list_tools", "use_tool"},
-    "grok": {"project_info", "read_sources", "save_source", "save_script", "research", "consult"},
+    "dot": {"project_info", "read_sources", "save_script", "render_video", "consult", "list_tools",
+            "use_tool", "list_personas", "persona_export", "hermes_kit", "verbal_brief"},
+    "grok": {"project_info", "read_sources", "save_source", "save_script", "research", "consult",
+             "list_components", "compose_components", "hermes_kit", "verbal_brief"},
     "claude": {"project_info", "list_files", "read_file", "diff", "test", "checkout", "write_file",
                "edit_file", "landing_page", "run_process", "consult", "propose_tool", "evaluate_tool",
-               "promote_tool", "rollback_tool", "list_tools", "use_tool"},
+               "promote_tool", "rollback_tool", "list_tools", "use_tool", "list_components",
+               "compose_components", "list_personas", "persona_export", "hermes_kit", "verbal_brief",
+               "rsi_state", "rsi_evolve", "rsi_rollback"},
 }
 MODES = ("plan", "ask", "supervised", "full")
 ROUTES = {"VEX": {"render_video"}, "KAI": {"read_sources", "save_source", "save_script", "research"},
@@ -37,9 +43,9 @@ def agency(tool, args):
 
 
 def catalog():
-    from factory import coding, evolution
+    from factory import coding, evolution, forge, hermes, persona, rsi
     tools = {
-        **coding.SPECS, **evolution.SPECS,
+        **coding.SPECS, **evolution.SPECS, **forge.SPECS, **persona.SPECS, **hermes.SPECS, **rsi.SPECS,
         "project_info": "{} Inspect project, current board, assets and source IDs.",
         "read_sources": "{} Read saved source excerpts and latest sourced script.",
         "save_source": "{title,text,url} Archive a user-provided excerpt. Do not invent evidence.",
@@ -192,9 +198,17 @@ def execute(root: Path, name, args, model, cancelled, repo=None):
     if name == "render_video":
         from apps.media import render
         return render(root, args, cancelled)
-    from factory import coding, evolution
+    from factory import coding, evolution, forge, hermes, persona, rsi
     if name in coding.SPECS:
         return coding.execute(root, name, args, cancelled, repo=repo)
     if name in evolution.SPECS:
         return evolution.execute(root, name, args, cancelled)
+    if name in forge.SPECS:
+        return forge.execute(root, name, args, cancelled)
+    if name in persona.SPECS:
+        return persona.execute(root, name, args, cancelled)
+    if name in hermes.SPECS:
+        return hermes.execute(root, name, args, cancelled)
+    if name in rsi.SPECS:
+        return rsi.execute(root, name, args, cancelled)
     return external(name, args)

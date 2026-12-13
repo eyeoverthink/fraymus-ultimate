@@ -80,6 +80,8 @@ button.ghost { background: transparent; }
 .job-card { border: 1px solid var(--line); padding: .6rem; margin-bottom: .5rem; background: rgba(0,0,0,.16); }
 .job-card .status { color: var(--accent); font-size: .75rem; text-transform: uppercase; letter-spacing: .08em; }
 .chip { display: inline-block; padding: .15rem .45rem; border: 1px solid var(--line); border-radius: 999px; margin: .15rem; font-size: .72rem; color: var(--muted); }
+.factory-actions { display: flex; flex-wrap: wrap; gap: .4rem; margin-bottom: .75rem; }
+#factory-out { white-space: pre-wrap; word-break: break-word; max-height: 420px; overflow: auto; border: 1px solid var(--line); padding: .75rem; background: rgba(0,0,0,.18); }
 
 dialog {
   border: 1px solid var(--line); background: var(--panel); color: var(--ink); border-radius: 12px; padding: 1rem 1.1rem; max-width: 560px; width: calc(100% - 2rem);

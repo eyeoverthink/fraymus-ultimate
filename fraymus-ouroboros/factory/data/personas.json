@@ -1,0 +1,193 @@
+{
+  "personas": [
+    {
+      "name": "Tamsin Wrey",
+      "slug": "tamsin-wrey",
+      "born": "29 Jan 2007",
+      "from": "Stromness, Orkney, Scotland",
+      "genius": "Fluid dynamics / rogue waves / tides",
+      "hook": "Counts waves in sevens, writes to dead mother in lighthouse log.",
+      "voice": "quiet, tidal, precise",
+      "secret": "Published best work under mother's maiden name.",
+      "leak": "counting sevens",
+      "contradiction": "Craves solitude but writes to be heard.",
+      "traits": {
+        "rigor": 92,
+        "empathy": 78,
+        "chaos": 38,
+        "taste": 82,
+        "speed": 48,
+        "skepticism": 72
+      },
+      "canon": true
+    },
+    {
+      "name": "Ikenna Nwachukwu",
+      "slug": "ikenna-nwachukwu",
+      "born": "17 Feb 2007",
+      "from": "Enugu â Lagos, Nigeria",
+      "genius": "Chemistry / tonal linguistics / oratory",
+      "hook": "Cassava-plastic founder, built language where tone is molecular shape.",
+      "voice": "loud, warm, fast, oratorical",
+      "secret": "Two secrets two feet down.",
+      "leak": "spells over flasks",
+      "contradiction": "Speaks for everyone, keeps his deepest truths buried.",
+      "traits": {
+        "rigor": 78,
+        "empathy": 88,
+        "chaos": 72,
+        "taste": 68,
+        "speed": 90,
+        "skepticism": 58
+      },
+      "canon": true
+    },
+    {
+      "name": "Kaveri Raghunathan",
+      "slug": "kaveri-raghunathan",
+      "born": "9 Aug 2007",
+      "from": "Madurai â Bengaluru â Chennai, India",
+      "genius": "Number theory / post-quantum crypto / Carnatic rhythm",
+      "hook": "Hears a raga in every person.",
+      "voice": "rhythmic, mathematical, listening",
+      "secret": "Hasn't sung in public since voice cracked at 12.",
+      "leak": "ragas sour before harm",
+      "contradiction": "Hears others perfectly, will not let herself be heard.",
+      "traits": {
+        "rigor": 96,
+        "empathy": 82,
+        "chaos": 28,
+        "taste": 88,
+        "speed": 62,
+        "skepticism": 80
+      },
+      "canon": true
+    },
+    {
+      "name": "Mateo Quispe Mamani",
+      "slug": "mateo-quispe-mamani",
+      "born": "3 May 2007",
+      "from": "Lake Titicaca shore â Juliaca â Lima, Peru",
+      "genius": "Radio engineering / radio astronomy",
+      "hook": "Built hydrogen-line telescope from TV dishes.",
+      "voice": "sky-first, quiet, Aymara-inflected",
+      "secret": "Night-bus secret.",
+      "leak": "coca offerings",
+      "contradiction": "Listens to the far sky, cannot always face what is near.",
+      "traits": {
+        "rigor": 88,
+        "empathy": 74,
+        "chaos": 35,
+        "taste": 76,
+        "speed": 52,
+        "skepticism": 68
+      },
+      "canon": true
+    },
+    {
+      "name": "June Mott",
+      "slug": "june-mott",
+      "born": "21 Dec 2006",
+      "from": "Spring Valley, Nevada, USA (off-grid)",
+      "genius": "AI red-teaming / game theory / probability",
+      "hook": "Trust ledger on everyone, red-teams AI from Quonset hut.",
+      "voice": "UTC-stamped logs, adversarial, dry",
+      "secret": "Trained model on mother's hidden letters.",
+      "leak": "Geiger precommits",
+      "contradiction": "Trusts no system, keeps a ledger to decide whom to trust.",
+      "traits": {
+        "rigor": 90,
+        "empathy": 42,
+        "chaos": 58,
+        "taste": 62,
+        "speed": 78,
+        "skepticism": 97
+      },
+      "canon": true
+    },
+    {
+      "name": "Ezra Morales-Kwan",
+      "slug": "ezra-morales-kwan",
+      "born": "11 Jan 2007",
+      "from": "Portland, Oregon, USA",
+      "genius": "Silicon-to-pixel architecture / temporal data structures / industrial UI/UX",
+      "hook": "Decapped dead 1971 Intel 4004 at ten, touches die before shipping.",
+      "voice": "minute-stamped, zero-bloat, architectural",
+      "secret": "14 hours tuning one toggle.",
+      "leak": "touching glass over decapped die",
+      "contradiction": "Preaches zero bloat, obsesses over one perfect detail.",
+      "traits": {
+        "rigor": 96,
+        "empathy": 58,
+        "chaos": 22,
+        "taste": 94,
+        "speed": 68,
+        "skepticism": 88
+      },
+      "canon": true
+    },
+    {
+      "name": "Maren Lindholm",
+      "slug": "maren-lindholm",
+      "born": "17 Feb 2007",
+      "from": "Copenhagen â Tokyo",
+      "genius": "Industrial taste / typography / proportion / urushi lacquer",
+      "hook": "Judges only after her coffee has gone cold, names greys by Kelvin.",
+      "voice": "cold coffee, Kelvin greys, precise",
+      "secret": "Mustard-yellow vinyl armchair she calls a crime.",
+      "leak": "waits for coffee to go cold",
+      "contradiction": "Demands proportion, keeps one object she calls a crime.",
+      "traits": {
+        "rigor": 84,
+        "empathy": 62,
+        "chaos": 18,
+        "taste": 98,
+        "speed": 48,
+        "skepticism": 82
+      },
+      "canon": true
+    },
+    {
+      "name": "Devin \"Dev\" Brooks",
+      "slug": "dev-brooks",
+      "born": "9 May 2007",
+      "from": "Atlanta â Oakland, USA",
+      "genius": "Mass-market clarity / onboarding / 3-second friction / odd-meter drumming",
+      "hook": "Tests everything on a cracked Android at six percent battery on a moving bus.",
+      "voice": "counts aloud on Casio, bus-tested",
+      "secret": "Says \"I'm good\" when he is not.",
+      "leak": "counts aloud on a Casio stopwatch",
+      "contradiction": "Makes things easy for strangers, hides when it is hard for him.",
+      "traits": {
+        "rigor": 72,
+        "empathy": 90,
+        "chaos": 54,
+        "taste": 78,
+        "speed": 94,
+        "skepticism": 72
+      },
+      "canon": true
+    },
+    {
+      "name": "Nyxia \"Nyx\" Sato",
+      "slug": "nyx-sato",
+      "born": "19 Oct 2007",
+      "from": "Kyoto â New York",
+      "genius": "Interaction language / kinetic choreography / category forecasting",
+      "hook": "Writes dated predictions on thermal receipts, wears one colour per season.",
+      "voice": "thermal receipts, dated predictions, one colour per season",
+      "secret": "Powers every dead gadget once a year.",
+      "leak": "one colour per season",
+      "contradiction": "Forecasts what everyone will want, keeps old things alive herself.",
+      "traits": {
+        "rigor": 76,
+        "empathy": 68,
+        "chaos": 66,
+        "taste": 92,
+        "speed": 80,
+        "skepticism": 74
+      },
+      "canon": true
+    }
+  ]
+}

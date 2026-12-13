@@ -34,3 +34,15 @@ Nine artifacts. Sorted by what they actually are, not by title.
 Already shipped in `fraymus-ouroboros/`: local Duet server, policy modes (plan/ask/supervised/full), storyboard→verified MP4, isolated coding checkouts, declarative tool recipes, SDK planner adapter.
 
 These uploads mostly **specify the larger factory** (100 components, persona forge, verbal kit, RSI toy, embodied/Fly demos). They are inputs for **Phase 2**, not reasons to discard Phase 1.
+
+## Phase 2 wiring (done)
+
+Integrated into `fraymus-ouroboros` (not the raw Clippy UIs):
+
+- `factory/forge.py` + `factory/data/forge_components.json`
+- `factory/persona.py` + `factory/data/personas.json`
+- `factory/hermes.py` + `factory/data/hermes_kit.json`
+- `factory/rsi.py` (allowlisted Python RSI; state under `REA/rsi/`)
+- Tools + Factory UI tab + `tests/test_phase2_factory.py`
+
+Deferred: FlyGNN/CTRNN/WASM portals, Java server binary, emotion HTML productization.

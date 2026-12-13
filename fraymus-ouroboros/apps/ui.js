@@ -203,6 +203,15 @@
     renderVersions(data.versions);
     renderTools(data.tools);
     renderCode(data.jobs);
+    const factoryStep = (data.jobs || [])
+      .flatMap((j) => (j.steps || []).map((s) => ({ ...s, job: j.id })))
+      .reverse()
+      .find((s) => ["list_components", "compose_components", "list_personas", "persona_export",
+        "hermes_kit", "verbal_brief", "rsi_state", "rsi_evolve", "rsi_rollback"].includes(s.tool)
+        && s.result);
+    if (factoryStep?.result) {
+      $("factory-out").textContent = JSON.stringify(factoryStep.result, null, 2).slice(0, 6000);
+    }
     const active = (data.jobs || []).find((j) => ["queued", "running", "approval"].includes(j.status));
     state.activeJob = active?.id || null;
     if (active?.status === "approval") {
@@ -266,6 +275,16 @@
       args: { task: "site", title: board.title, body: board.narration || board.shots.map((s) => s.prompt).join(" · ") },
     });
   };
+  function factoryJob(text, tool, args = {}) {
+    submitJob({ text, tool, profile: "claude", mode: $("mode").value, args })
+      .then(() => refresh())
+      .catch((err) => { $("factory-out").textContent = err.message; });
+  }
+  $("fx-components").onclick = () => factoryJob("List forge components", "list_components", { domain: "Visual & Media" });
+  $("fx-personas").onclick = () => factoryJob("List personas", "list_personas", {});
+  $("fx-hermes").onclick = () => factoryJob("Hermes kit overview", "hermes_kit", { section: "overview" });
+  $("fx-rsi").onclick = () => factoryJob("RSI state", "rsi_state", {});
+  $("fx-evolve").onclick = () => factoryJob("RSI evolve one cycle", "rsi_evolve", {});
   $("composer").onsubmit = (e) => {
     e.preventDefault();
     const text = $("prompt").value.trim();

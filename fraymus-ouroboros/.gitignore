@@ -2,6 +2,7 @@ node_modules/
 .browser/
 .qa/
 .local/
+.local-smoke/
 .pytest_cache/
 __pycache__/
 *.pyc
@@ -9,3 +10,4 @@ __pycache__/
 operator.key
 *.sqlite3
 *.log
+research/uploads-extract/
