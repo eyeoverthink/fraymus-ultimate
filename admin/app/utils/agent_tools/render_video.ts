@@ -6,6 +6,8 @@ import { tmpdir } from 'node:os'
 import { promisify } from 'node:util'
 import { mediaAsset, mediaDir, saveMedia } from '../agent_media.js'
 import type { ToolResult } from './agent_loop.js'
+import type { ChainSpec } from './auto_chain.js'
+import { existsSync } from 'node:fs'
 
 const exec = promisify(execFile)
 const formats = { landscape: [1280, 720], portrait: [720, 1280], square: [960, 960] }
@@ -14,7 +16,7 @@ const fps = 24
 let busy = false
 
 const NEED_IMAGE =
-  'No valid image_url yet. Do not ask the user and do not guess a URL: write a short visual prompt yourself from the request, call generate_image now, then call render_video again with the image_url it returns.'
+  'Each shot needs a prompt describing its picture (preferred) or an image_url returned by generate_image. Never invent URLs and do not ask the user.'
 // Fonts that ship in the admin image, first one found wins.
 const FONTS = [
   '/usr/share/fonts/opentype/urw-base35/NimbusSans-Bold.otf',
@@ -53,11 +55,14 @@ export const videoSchema = {
   function: {
     name: 'render_video',
     description:
-      'Turn 1–6 generated pictures into a local MP4 (max 30 s; shot seconds add up to the video length). No image_url yet? Call generate_image first and write its prompt yourself, never ask the user for one and never invent URLs. Optional title and per-shot text are burned into the video. Leave audio out unless you have a synthesize_audio URL.',
+      'Makes an MP4 in ONE call (max 30 s) and draws the pictures itself. For one picture send prompt, text, title, seconds, format "portrait"; for several send shots [{prompt, text?, seconds}] (up to 4 different pictures). title shows on the whole video, text is a caption. Do not call generate_image first and never make up image URLs. Leave audio out.',
     parameters: {
       type: 'object',
       properties: {
         format: { type: 'string', enum: Object.keys(formats) },
+        prompt: { type: 'string', description: 'What the picture shows (one-picture shortcut)' },
+        text: { type: 'string', description: 'Caption (one-picture shortcut)' },
+        seconds: { type: 'integer', minimum: 1, maximum: 30, description: 'Video length (one-picture shortcut)' },
         audio: { type: 'string', description: 'Optional WAV URL from synthesize_audio; omit for a silent video' },
         title: { type: 'string', description: 'Title shown at the top for the whole video (optional, 80 characters)' },
         shots: {
@@ -67,16 +72,15 @@ export const videoSchema = {
           items: {
             type: 'object',
             properties: {
-              image: { type: 'string', description: 'image_url returned by generate_image' },
+              prompt: { type: 'string', description: 'What this shot shows' },
+              image: { type: 'string', description: 'Existing image_url, only if you already have one' },
               text: { type: 'string', description: 'Caption shown during this shot (optional, 120 characters)' },
               seconds: { type: 'integer', minimum: 1, maximum: 10 },
               motion: { type: 'string', enum: moves },
             },
-            required: ['image', 'seconds'],
           },
         },
       },
-      required: ['shots'],
     },
   },
 }
@@ -109,6 +113,67 @@ export function storyboard(args: Record<string, unknown>) {
 }
 
 type Board = ReturnType<typeof storyboard>
+
+// ---- auto-chain: shots without a usable image get one drawn by generate_image (see auto_chain.ts) ----
+
+const dims = { portrait: [704, 1280], landscape: [1280, 704], square: [1024, 1024] } as const
+const num = (v: unknown) => (typeof v === 'string' && /^\d+$/.test(v.trim()) ? Number(v) : v)
+const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n))
+
+/** One picture shortcut (prompt/text/seconds at the top) becomes shots; missing seconds are filled to fit the length. */
+export function expandShots(args: Record<string, unknown>): Record<string, unknown> {
+  const total = clamp(Math.round(Number(num(args.seconds))) || 10, 1, 30)
+  const given = Array.isArray(args.shots) && args.shots.length ? args.shots : null
+  let shots: Array<Record<string, unknown>>
+  if (given) shots = given.map((s) => (s && typeof s === 'object' ? { ...(s as object) } : {}))
+  else
+    shots = Array.from({ length: Math.ceil(total / 10) }, (_, i, n = Math.ceil(total / 10)) => ({
+      prompt: args.prompt,
+      text: args.text,
+      seconds: i < n - 1 ? 10 : total - 10 * i,
+      motion: i % 2 ? 'pull_out' : 'push_in',
+    }))
+  const each = clamp(Math.round(total / shots.length), 1, 10)
+  for (const s of shots) s.seconds = s.seconds === undefined ? each : num(s.seconds)
+  return { ...args, shots }
+}
+
+const usableImage = (v: unknown) => {
+  const name = mediaAsset(v, 'image')
+  return !!name && existsSync(join(mediaDir(), name))
+}
+
+export const videoChain: ChainSpec = {
+  prepare: expandShots,
+  rules: [
+    {
+      items: 'shots',
+      field: 'image',
+      valid: usableImage,
+      from: 'prompt',
+      derive: (item, args) => {
+        const subject = [cleanText(args.title, 80), cleanText(item.text, 120)].filter(Boolean).join(' - ')
+        return subject
+          ? 'Cinematic background image, vivid colors, soft lighting, no lettering, evoking: ' + subject
+          : undefined
+      },
+      provider: 'generate_image',
+      providerArgs: (prompt, args) => {
+        const [width, height] = dims[(typeof args.format === 'string' && args.format in dims ? args.format : 'landscape') as keyof typeof dims]
+        return { prompt, width, height, steps: 20 }
+      },
+      pick: (r) => {
+        try {
+          const url = JSON.parse(r.content).image_url
+          return typeof url === 'string' ? url : undefined
+        } catch {
+          return undefined
+        }
+      },
+      max: 4,
+    },
+  ],
+}
 
 type Overlays = { font: string; title: string | null; shots: Array<string | null> }
 const SAFE_PATH = /^[A-Za-z0-9_./-]+$/

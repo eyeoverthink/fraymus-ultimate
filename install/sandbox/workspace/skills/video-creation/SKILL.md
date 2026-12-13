@@ -5,10 +5,10 @@ description: Make narrated, captioned MP4 videos offline with Piper TTS, faster-
 
 # Skill: make videos (offline)
 
-## Quick path: picture to MP4 (tools, no shell)
-1. No image URL yet? Call generate_image first (write the prompt yourself, never ask the user); it returns an image_url. Never invent URLs.
-2. Call render_video with shots [{image: that exact image_url, seconds, text?}], title?, format "portrait" for vertical.
-   Shot seconds add up to the video length (10 s = two 5 s shots). Leave audio out unless synthesize_audio gave a WAV URL.
+## Quick path: one tool call (no shell)
+render_video draws the pictures itself: render_video({prompt, text, title, seconds: 10, format: "portrait"}), or
+shots [{prompt, text?, seconds}] for up to 4 different pictures. title shows on the whole video, text is a caption.
+Do not call generate_image first, never make up image URLs, leave audio out. See tool-chaining for why.
 Use the shell route below when you need a narrated, captioned clip.
 
 Everything runs locally on CPU: Piper TTS (`$PIPER_VOICE`, en_US lessac), faster-whisper tiny.en (`$WHISPER_MODEL`),
