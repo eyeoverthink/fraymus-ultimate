@@ -1,0 +1,15 @@
+{
+  "mode": "local_external",
+  "api_url": "http://127.0.0.1:8890",
+  "bank_id": "fraymus",
+  "auto_recall": true,
+  "auto_retain": true,
+  "retain_tags": [
+    "source_system:hermes"
+  ],
+  "recall_types": [
+    "world",
+    "experience",
+    "observation"
+  ]
+}

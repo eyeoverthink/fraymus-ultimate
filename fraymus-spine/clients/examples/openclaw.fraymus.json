@@ -1,0 +1,28 @@
+{
+  "plugins": {
+    "slots": {
+      "memory": "hindsight-openclaw"
+    },
+    "entries": {
+      "hindsight-openclaw": {
+        "enabled": true,
+        "config": {
+          "hindsightApiUrl": "http://127.0.0.1:8890",
+          "dynamicBankId": false,
+          "bankId": "fraymus",
+          "autoRecall": true,
+          "autoRetain": true,
+          "memoryMode": "hybrid",
+          "retainTags": [
+            "source_system:openclaw"
+          ],
+          "recallTypes": [
+            "world",
+            "experience",
+            "observation"
+          ]
+        }
+      }
+    }
+  }
+}
