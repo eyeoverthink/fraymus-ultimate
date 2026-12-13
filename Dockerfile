@@ -43,6 +43,8 @@ RUN node ace build
 
 # Production stage
 FROM base
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg \
+      && rm -rf /var/lib/apt/lists/*
 ARG VERSION=dev
 ARG BUILD_DATE
 ARG VCS_REF

@@ -11,6 +11,8 @@
 import { randomBytes } from 'node:crypto'
 import { appendFile, mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import path from 'node:path'
+import type { JobPolicy } from './profiles.js'
+import type { ToolArtifact } from '../agent_tools/agent_loop.js'
 
 export type DuetRole = 'duet' | 'user'
 export type DuetKind = 'text' | 'alert' | 'progress' | 'approval' | 'job'
@@ -24,6 +26,7 @@ export type DuetMessage = {
   jobId?: string
   approvalId?: string
   watcher?: string
+  artifact?: ToolArtifact
 }
 
 export type JobStatus = 'queued' | 'running' | 'waiting_approval' | 'done' | 'failed' | 'cancelled'
@@ -31,6 +34,8 @@ export type DuetJob = {
   id: string
   kind: 'task' | 'reply'
   prompt: string
+  policy?: JobPolicy
+  messageId?: string
   status: JobStatus
   createdAt: string
   updatedAt: string
@@ -53,7 +58,7 @@ export type DuetApproval = {
   createdAt: string
   expiresAt: string
   decidedAt?: string
-  decidedBy?: 'user' | 'timeout' | 'restart'
+  decidedBy?: 'user' | 'timeout' | 'restart' | 'cancelled'
   /** handed only to the UI; required to decide */
   nonce: string
   receipt?: string
@@ -81,7 +86,7 @@ export class DuetStore {
     return path.join(this.dir, name)
   }
 
-  /** Run fn after every earlier write has finished. */
+  /** Serialize JSON reads too: on Windows an open reader can block an atomic rename. */
   private serial<T>(fn: () => Promise<T>): Promise<T> {
     const run = this.chain.then(fn, fn)
     this.chain = run.catch(() => undefined)
@@ -91,8 +96,10 @@ export class DuetStore {
   private async readJson<T>(name: string, fallback: T): Promise<T> {
     try {
       return JSON.parse(await readFile(this.file(name), 'utf8')) as T
-    } catch {
-      return fallback
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return fallback
+      // Never replace existing jobs or approvals with an empty map after a transient read failure.
+      throw error
     }
   }
 
@@ -145,13 +152,17 @@ export class DuetStore {
   }
 
   // ---- state
-  state(): Promise<DuetState> {
+  private readState(): Promise<DuetState> {
     return this.readJson<DuetState>('state.json', { snapshots: {}, lastRun: {}, posts: [] })
+  }
+
+  state(): Promise<DuetState> {
+    return this.serial(() => this.readState())
   }
 
   updateState(fn: (s: DuetState) => void): Promise<DuetState> {
     return this.serial(async () => {
-      const s = await this.state()
+      const s = await this.readState()
       s.snapshots ??= {}
       s.lastRun ??= {}
       s.posts ??= []
@@ -163,12 +174,12 @@ export class DuetStore {
 
   // ---- jobs
   jobs(): Promise<Record<string, DuetJob>> {
-    return this.readJson<Record<string, DuetJob>>('jobs.json', {})
+    return this.serial(() => this.readJson<Record<string, DuetJob>>('jobs.json', {}))
   }
 
   updateJobs<T>(fn: (jobs: Record<string, DuetJob>) => T): Promise<T> {
     return this.serial(async () => {
-      const jobs = await this.jobs()
+      const jobs = await this.readJson<Record<string, DuetJob>>('jobs.json', {})
       const r = fn(jobs)
       await this.writeJson('jobs.json', jobs)
       return r
@@ -177,12 +188,12 @@ export class DuetStore {
 
   // ---- approvals
   approvals(): Promise<Record<string, DuetApproval>> {
-    return this.readJson<Record<string, DuetApproval>>('approvals.json', {})
+    return this.serial(() => this.readJson<Record<string, DuetApproval>>('approvals.json', {}))
   }
 
   updateApprovals<T>(fn: (a: Record<string, DuetApproval>) => T): Promise<T> {
     return this.serial(async () => {
-      const a = await this.approvals()
+      const a = await this.readJson<Record<string, DuetApproval>>('approvals.json', {})
       const r = fn(a)
       await this.writeJson('approvals.json', a)
       return r

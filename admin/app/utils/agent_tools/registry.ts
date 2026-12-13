@@ -13,6 +13,8 @@ import { queryKnowledgeBase, type KnowledgeBaseDeps } from './knowledge_base.js'
 import { generateImage, type GenerateImageDeps } from './generate_image.js'
 import { synthesizeAudioTool } from './voice.js'
 import { analyzeImage, type AnalyzeImageDeps } from './analyze_image.js'
+import { renderVideo, videoSchema } from './render_video.js'
+import { generateVideo, motionSchema, type MotionConfig } from './generate_video.js'
 import { runShell } from './run_shell.js'
 import { describeSandbox, workspaceGuide } from './sandbox_env.js'
 import { hardwareBridge, type BridgeDeps } from './hardware_bridge.js'
@@ -34,7 +36,13 @@ export const AGENT_TOOL_NAMES = [
 ] as const
 
 /** Stage 3: tools that depend on something on this machine being there (ComfyUI, the voice service, a vision model). */
-export const MEDIA_TOOL_NAMES = ['generate_image', 'synthesize_audio', 'analyze_image'] as const
+export const MEDIA_TOOL_NAMES = [
+  'generate_image',
+  'synthesize_audio',
+  'analyze_image',
+  'render_video',
+  'generate_video',
+] as const
 
 /** Stage 4: the shell sandbox (off unless ai.runShell is on) and the hardware bridge (when HARDWARE_BRIDGE=1). */
 export const SYSTEM_TOOL_NAMES = ['run_shell', 'hardware_bridge'] as const
@@ -147,6 +155,11 @@ export const AGENT_TOOL_SCHEMAS = [
           },
           width: { type: 'integer', description: 'Optional, 512 to 1344 (default 1024).' },
           height: { type: 'integer', description: 'Optional, 512 to 1344 (default 1024).' },
+          seed: {
+            type: 'integer',
+            description: 'Reuse a seed to reproduce a shot with identical settings.',
+          },
+          steps: { type: 'integer', minimum: 10, maximum: 40 },
         },
         required: ['prompt'],
       },
@@ -192,6 +205,8 @@ export const AGENT_TOOL_SCHEMAS = [
       },
     },
   },
+  videoSchema,
+  motionSchema,
   {
     type: 'function',
     function: {
@@ -254,6 +269,8 @@ export type AgentToolDeps = {
   image?: Omit<GenerateImageDeps, 'signal'>
   speech?: { baseUrl?: string; save: (wav: Uint8Array) => Promise<{ url: string }> }
   vision?: Omit<AnalyzeImageDeps, 'signal'>
+  video?: boolean
+  motion?: MotionConfig
   /** Stage 4: present only when the setting / env turns the tool on. */
   shell?: { image?: string; receiptsDir?: string }
   hardware?: BridgeDeps
@@ -261,13 +278,18 @@ export type AgentToolDeps = {
 
 /** The tool names a chat gets with these dependencies. */
 export function availableToolNames(
-  deps: Pick<AgentToolDeps, 'image' | 'speech' | 'vision' | 'shell' | 'hardware'>
+  deps: Pick<
+    AgentToolDeps,
+    'image' | 'speech' | 'vision' | 'video' | 'motion' | 'shell' | 'hardware'
+  >
 ): AgentToolName[] {
   return [
     ...AGENT_TOOL_NAMES,
     ...(deps.image ? (['generate_image'] as const) : []),
     ...(deps.speech ? (['synthesize_audio'] as const) : []),
     ...(deps.vision ? (['analyze_image'] as const) : []),
+    ...(deps.video ? (['render_video'] as const) : []),
+    ...(deps.motion ? (['generate_video'] as const) : []),
     ...(deps.shell ? (['run_shell'] as const) : []),
     ...(deps.hardware ? (['hardware_bridge'] as const) : []),
   ]
@@ -311,6 +333,9 @@ export function buildAgentTools(deps: AgentToolDeps): Record<string, ToolHandler
     const vision = deps.vision
     tools.analyze_image = (args, ctx) => analyzeImage(args, { ...vision, signal: ctx.signal })
   }
+  if (deps.video) tools.render_video = (args, ctx) => renderVideo(args, ctx.signal)
+  const motion = deps.motion
+  if (motion) tools.generate_video = (args, ctx) => generateVideo(args, motion, ctx.signal)
   if (deps.shell) {
     const shell = deps.shell
     tools.run_shell = (args, ctx) =>
@@ -358,6 +383,10 @@ export function agentSystemPrompt(now: Date = new Date(), opts: PromptOptions = 
       'generate_image(prompt, negative_prompt?, width?, height?): makes a picture with Stable Diffusion XL on this machine, offline. The picture appears under your answer by itself; do not paste its URL or invent what it looks like in detail.',
     synthesize_audio:
       'synthesize_audio(text): reads text aloud with the local voice (Kokoro, or Piper), offline. A player appears under your answer by itself.',
+    render_video:
+      'render_video(shots, format?, audio?): cut 1–6 local still images into a verified MP4 with pan/zoom and optional generated WAV narration. Use exact tool URLs. This is still animation, not generative motion.',
+    generate_video:
+      'generate_video(prompt, seed?): create one moving shot with the configured ComfyUI workflow. Describe action, framing and camera movement. Return only verified results.',
     analyze_image: `analyze_image(image, question?): asks the local vision model (${opts.visionModel ?? 'vision model'}) about an image: "upload:1" for the first image attached to this message, or a generated image's /api/agent-media/ URL. Call it before saying anything about what an image shows.`,
   }
   lines.run_shell = workspaceGuide()
@@ -383,6 +412,8 @@ export function agentSystemPrompt(now: Date = new Date(), opts: PromptOptions = 
     : ''
   if (!tools.includes('generate_image')) notYet.unshift('generating images')
   if (!tools.includes('synthesize_audio')) notYet.push('speaking aloud')
+  if (!tools.includes('render_video')) notYet.push('still-to-MP4 editing')
+  if (!tools.includes('generate_video')) notYet.push('generative video')
   let visionLine: string
   if (vision === 'direct') {
     visionLine =

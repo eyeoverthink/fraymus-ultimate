@@ -13,6 +13,7 @@ import { OllamaService } from '#services/ollama_service'
 import { RagService } from '#services/rag_service'
 import { LibrarySearchService } from '#services/library_search_service'
 import { readGpuLock } from '#services/gpu_lock'
+import { installedVisionModel, mediaTools } from '#services/agent_media_tools'
 import type { KVStoreKey } from '../../types/kv_store.js'
 import { RAG_DEFAULT_SCORE_THRESHOLD, RAG_DEFAULT_TOP_K } from '../../constants/ollama.js'
 import { parseContextOverrides } from '../utils/context_window.js'
@@ -22,10 +23,18 @@ import {
   agentMcpSetup,
   agentSystemPrompt,
   agentToolSchemas,
+  availableToolNames,
   buildAgentTools,
   type AgentToolDeps,
-  type AgentToolName,
 } from '../utils/agent_tools/registry.js'
+import { workspaceActive } from '../utils/agent_tools/sandbox_env.js'
+import {
+  buildMaestroContext,
+  READ_SKILL_SCHEMA,
+  readSkillTool,
+} from '../utils/agent_tools/maestro_skills.js'
+import { gatewayChat, gatewayModel } from '../utils/duet/gateway.js'
+import { permitsTool, type JobPolicy } from '../utils/duet/profiles.js'
 import { loadMcpConfig, mcpToolHandlers, qualifiedName } from '../utils/agent_tools/mcp_client.js'
 import { hardwareBridge } from '../utils/agent_tools/hardware_bridge.js'
 import { webSearch } from '../utils/agent_tools/web_search.js'
@@ -63,17 +72,19 @@ export class DuetService {
     this.engine = new DuetEngine({
       store: this.store,
       setting: (key) => KVStore.getValue(key as KVStoreKey),
-      chatStream: (req) =>
-        this.ollama.chatStream({
-          model: req.model,
-          messages: req.messages as any,
-          numCtx: req.numCtx,
-          think: false,
-          thinkingCapable: true,
-          stream: true,
-          signal: req.signal,
-          ...(req.tools ? { tools: req.tools as any } : {}),
-        }) as any,
+      chatStream: async (req) =>
+        req.gateway
+          ? gatewayChat(req)
+          : (this.ollama.chatStream({
+              model: req.model,
+              messages: req.messages as any,
+              numCtx: req.numCtx,
+              think: false,
+              thinkingCapable: true,
+              stream: true,
+              signal: req.signal,
+              ...(req.tools ? { tools: req.tools as any } : {}),
+            }) as any),
       ask: async (model, prompt) => {
         const r = await this.ollama.chat({
           model,
@@ -90,7 +101,7 @@ export class DuetService {
       },
       // lock held only while a model call runs; never while waiting for an approval
       holdGpu: (holder) => this.ollama.holdGpu(holder),
-      toolkit: () => this.toolkit(),
+      toolkit: (policy, model, prompt) => this.toolkit(policy, model, prompt),
       watchDeps: () => this.watchDeps(),
       notify: async (text) => {
         const topic = (await KVStore.getValue('duet.ntfyTopic')) as string | null
@@ -110,7 +121,16 @@ export class DuetService {
     }
   }
 
-  async toolkit(): Promise<DuetToolkit> {
+  async toolkit(policy: JobPolicy, model: string, prompt: string): Promise<DuetToolkit> {
+    if (policy.gatewayModel && gatewayModel(policy.profile) !== policy.gatewayModel)
+      throw new Error('Gateway configuration changed. Submit a new job to confirm the model.')
+    if ((await KVStore.getValue('ai.agentTools')) === false)
+      return {
+        tools: {},
+        schemas: [],
+        systemPrompt: 'Tools disabled. Answer from text only.',
+        mcpReadOnly: {},
+      }
     const allowWeb = (await KVStore.getValue('duet.allowWeb')) === true
     const ragOn = ((await KVStore.getValue('rag.enabled')) ?? true) !== false
     const libraryOn = ((await KVStore.getValue('library.groundAnswers')) ?? true) !== false
@@ -135,39 +155,83 @@ export class DuetService {
           : undefined,
         libraryPage: libraryOn ? (q) => library.ground(q) : undefined,
         libraryTitles: libraryOn
-          ? async (q) => (await library.search(q, 5)).map((h) => h.title)
+          ? async (q) => {
+              const hits = await library.search(q, 5)
+              return hits.map((h) => h.title)
+            }
           : undefined,
       },
     }
     if ((await KVStore.getValue('ai.runShell')) === true)
       deps.shell = { image: process.env.RUN_SHELL_IMAGE || undefined }
     deps.hardware = await this.hardwareDeps()
-    const names: AgentToolName[] = [
-      'query_knowledge_base',
-      'execute_python',
-      ...(allowWeb ? (['web_search', 'browse_url'] as const) : []),
-      ...(deps.shell ? (['run_shell'] as const) : []),
-      ...(deps.hardware ? (['hardware_bridge'] as const) : []),
-    ]
-    const all = buildAgentTools(deps)
-    const tools = Object.fromEntries(names.map((n) => [n, all[n]]))
-    const mcp = await agentMcpSetup()
-    Object.assign(tools, mcp.handlers)
     const { config } = await loadMcpConfig()
     const mcpReadOnly = Object.fromEntries(
       Object.entries(config.servers).map(([k, v]) => [k, v.readOnly ?? []])
     )
-    const systemPrompt = `${DUET_PREFACE}\n\n${agentSystemPrompt(new Date(), {
-      tools: names,
-      mcpTools: mcp.tools,
-      mcpDown: mcp.down,
-    } as any)}`
-    return {
-      tools,
-      schemas: [...agentToolSchemas(names), ...mcp.schemas],
-      systemPrompt,
-      mcpReadOnly,
+    const allowed = (name: string) => permitsTool(policy, name, mcpReadOnly)
+    if (allowed('generate_image')) {
+      Object.assign(
+        deps,
+        mediaTools(
+          this.ollama,
+          policy.gatewayModel ? null : model,
+          await installedVisionModel(this.ollama)
+        )
+      )
     }
+    const names = availableToolNames(deps).filter(
+      (name) => allowed(name) && (allowWeb || (name !== 'web_search' && name !== 'browse_url'))
+    )
+    const all = buildAgentTools(deps)
+    const tools = Object.fromEntries(names.map((n) => [n, all[n]]))
+    for (const name of ['generate_image', 'analyze_image', 'generate_video']) {
+      const run = tools[name]
+      if (!run) continue
+      tools[name] = async (args, ctx) => {
+        const hold = await this.ollama.holdGpu('nomad-duet-media')
+        try {
+          return await run(args, ctx)
+        } finally {
+          await hold.release()
+        }
+      }
+    }
+    // Gateway jobs never receive thread history, workspace instructions, skill bodies or MCP catalogs automatically.
+    const mcp =
+      policy.mode === 'plan' || policy.profile === 'dot' || policy.gatewayModel
+        ? null
+        : await agentMcpSetup()
+    const mcpTools = mcp?.tools.filter((t) => allowed(t.qualified)) ?? []
+    for (const t of mcpTools) tools[t.qualified] = mcp!.handlers[t.qualified]
+    const schemas: unknown[] = [
+      ...agentToolSchemas(names),
+      ...(mcp?.schemas.filter((s) => allowed(s.function.name)) ?? []),
+    ]
+    let context = ''
+    if (workspaceActive()) {
+      tools.read_skill = readSkillTool()
+      schemas.push(READ_SKILL_SCHEMA)
+      if (policy.gatewayModel)
+        context =
+          'Use read_skill for a user-requested @skill-name before acting. Each tool result requires human approval before execution.'
+      else if (prompt) {
+        const workspace = await buildMaestroContext(prompt)
+        context = workspace.system
+      }
+    }
+    const systemPrompt = [
+      DUET_PREFACE,
+      agentSystemPrompt(new Date(), {
+        tools: names,
+        mcpTools,
+        mcpDown: mcp?.down,
+        vision: deps.vision ? 'helper' : 'none',
+        visionModel: deps.vision?.visionModel,
+      }),
+      context,
+    ].join('\n\n')
+    return { tools, schemas, systemPrompt, mcpReadOnly }
   }
 
   async watchDeps(): Promise<WatchDeps> {
@@ -187,7 +251,10 @@ export class DuetService {
         }
         return out
       },
-      ollamaTags: async () => (await this.ollama.getModels(false)).map((m) => m.name).sort(),
+      ollamaTags: async () => {
+        const models = await this.ollama.getModels(false)
+        return models.map((m) => m.name).sort()
+      },
       gpuLock: lockPath
         ? async () => {
             const s = await readGpuLock(lockPath)

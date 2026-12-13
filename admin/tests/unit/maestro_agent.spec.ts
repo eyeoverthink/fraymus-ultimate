@@ -13,6 +13,7 @@ import {
   buildMaestroContext,
   canon,
   findSkillMentions,
+  parseFrontmatter,
   readSkillTool,
 } from '../../app/utils/agent_tools/maestro_skills.js'
 import { runAgentLoop } from '../../app/utils/agent_tools/agent_loop.js'
@@ -31,6 +32,12 @@ test('@mentions: latest-message contract (code, quotes, quotes blocks, emails, U
   assert.deepEqual(findSkillMentions('```\n@video-creation\n```\n> @web-builder\n    @github-ops\n(@self-install)'), ['self-install'])
   assert.deepEqual(findSkillMentions('@Video-Creation @video_creation @video-creationx!'), ['video-creationx'])
   assert.deepEqual(findSkillMentions('@a @a'), ['a'])
+})
+
+test('Windows skill metadata keeps descriptions and invocation restrictions', () => {
+  const meta = parseFrontmatter('---\r\ndescription: A camera move\r\nuser-invocable: false\r\n---\r\n')
+  assert.equal(meta.description, 'A camera move')
+  assert.equal(meta['user-invocable'], 'false')
 })
 
 test('tool_healing: arguments', () => {

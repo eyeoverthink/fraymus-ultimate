@@ -12,13 +12,35 @@ export const MEDIA_TYPES = {
   jpg: 'image/jpeg',
   webp: 'image/webp',
   wav: 'audio/wav',
+  mp4: 'video/mp4',
 } as const
 export type MediaExt = keyof typeof MEDIA_TYPES
 
-export const MEDIA_NAME_RE = /^\d{8}-[a-f0-9]{16}\.(png|jpg|webp|wav)$/
+export const MEDIA_NAME_RE = /^\d{8}-[a-f0-9]{16}\.(png|jpg|webp|wav|mp4)$/
+
+export function mediaAsset(url: unknown, kind: 'image' | 'audio'): string | null {
+  const prefix = '/api/agent-media/'
+  if (typeof url !== 'string' || !url.startsWith(prefix)) return null
+  const name = url.slice(prefix.length)
+  if (
+    !MEDIA_NAME_RE.test(name) ||
+    !MEDIA_TYPES[name.split('.')[1] as MediaExt].startsWith(kind + '/')
+  )
+    return null
+  return name
+}
 
 export function mediaDir(): string {
   return process.env.AGENT_MEDIA_DIR || path.join('/app/storage', 'agent-media')
+}
+
+/** Inclusive byte offsets for browser playback and seeking. Ignore unsupported multi-range requests. */
+export function mediaRange(header: string | undefined, size: number) {
+  const match = /^bytes=(\d*)-(\d*)$/i.exec(header ?? '')
+  if (!match || (!match[1] && !match[2])) return undefined
+  const start = match[1] ? Number(match[1]) : Math.max(0, size - Number(match[2]))
+  const end = match[1] && match[2] ? Math.min(size - 1, Number(match[2])) : size - 1
+  return start > end ? null : { start, end }
 }
 
 export function newMediaName(ext: MediaExt, now: Date = new Date()): string {
@@ -48,7 +70,9 @@ export function artifactMarkdown(
     const alt = (a.alt ?? '').replace(/[[\]\n]/g, ' ').slice(0, 120)
     return a.kind === 'image'
       ? `![${alt || 'generated image'}](${a.url})`
-      : `[🔊 ${alt || 'audio'}](${a.url})`
+      : a.kind === 'video'
+        ? `[🎬 ${alt || 'video'}](${a.url})`
+        : `[🔊 ${alt || 'audio'}](${a.url})`
   })
   return lines.length ? `\n\n${lines.join('\n\n')}` : ''
 }

@@ -365,6 +365,7 @@ router.get('/api/agent-media/:name', [AgentMediaController, 'show'])
 router.get('/api/agent/status', [AgentStatusController, 'status'])
 // Fraymus Ultimate (stage 5): Duet
 router.get('/api/duet/summary', [DuetController, 'summary'])
+router.get('/api/duet/capabilities', [DuetController, 'capabilities'])
 router.get('/api/duet/messages', [DuetController, 'messages'])
 router.post('/api/duet/messages', [DuetController, 'post'])
 router.post('/api/duet/read', [DuetController, 'read'])

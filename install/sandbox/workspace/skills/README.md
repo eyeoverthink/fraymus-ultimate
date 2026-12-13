@@ -10,6 +10,7 @@ loads one on demand; in a shell, `python3 /work/tools/skill.py load <name>`. Hou
 | [skill-authoring](skill-authoring/SKILL.md) | Create, test and register a new skill or reusable script (do this when you solve something twice) |
 | [self-install](self-install/SKILL.md) | Install Python packages, npm tools and binaries yourself so they persist in /work/tools |
 | [video-creation](video-creation/SKILL.md) | Voiceover (Piper), captions (faster-whisper), title cards and MP4s with ffmpeg, all offline |
+| [cinema-director](cinema-director/SKILL.md) | Shot planning, ComfyUI motion or narrated stills, camera moves, retakes and verified MP4 export in chat and Duet |
 | [web-builder](web-builder/SKILL.md) | Build a Vite or single-file site, check it in headless Chromium, deploy to Vercel |
 | [github-ops](github-ops/SKILL.md) | Clone, branch, commit, push and open PRs with the scoped GitHub token |
 | [fraymus-suite](fraymus-suite/SKILL.md) | Map of the Fraymus Ultimate platform and what the sandbox can and cannot reach |

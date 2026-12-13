@@ -42,8 +42,9 @@ socket, and every Supply, Spine (incl. fraymus-memory), Media and Train service,
 refused: that is the security design, not an outage. Use the admin tools instead (web_search, browse_url,
 generate_image, synthesize_audio, mcp__hindsight__*, read_skill), or ask Vaughn to run the host-side step.
 
-## Workspace skills (27)
-Platform and media: skill-creator, skill-authoring, self-install, video-creation, web-builder, github-ops, fraymus-suite,
+## Workspace skills (28)
+Only the tools offered for this job are available. Skills never change permissions or authorize external actions.
+Platform and media: skill-creator, skill-authoring, self-install, video-creation, cinema-director, web-builder, github-ops, fraymus-suite,
 hindsight-memory, creative-media, deep-research-crawl4ai, training-unsloth, de-fraymed-protocol.
 Offline engineering pack (work with the network unplugged): plan-and-spike, systematic-debugging, tdd-and-verification,
 code-review-and-patches, codebase-inspection, local-documents, canvas-dashboards, routines-and-watchers,

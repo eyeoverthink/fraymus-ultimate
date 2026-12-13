@@ -46,10 +46,9 @@ import {
   type AgentToolDeps,
   type AgentToolName,
 } from '../utils/agent_tools/registry.js'
-import { artifactMarkdown, MEDIA_NAME_RE, mediaDir, saveMedia } from '../utils/agent_media.js'
+import { artifactMarkdown } from '../utils/agent_media.js'
 import type { ToolArtifact } from '../utils/agent_tools/agent_loop.js'
-import { readFile } from 'node:fs/promises'
-import nodePath from 'node:path'
+import { installedVisionModel, mediaTools } from '#services/agent_media_tools'
 import type { SandboxDocker } from '../utils/agent_tools/python_sandbox.js'
 import type { GpuHold } from '#services/gpu_lock'
 import type { KbChunk, KnowledgeBaseDeps } from '../utils/agent_tools/knowledge_base.js'
@@ -716,16 +715,7 @@ export default class OllamaController {
 
   /** Stage 3: the installed vision model analyze_image uses (AGENT_VISION_MODEL, default qwen3-vl:8b), or null. */
   private async _visionHelper(): Promise<string | null> {
-    const name = (process.env.AGENT_VISION_MODEL ?? 'qwen3-vl:8b').trim()
-    if (!name) return null
-    try {
-      const installed = await this.ollamaService.getModels()
-      if (!installed.some((m) => m.name === name)) return null
-      const caps = await this.ollamaService.getModelCapabilities(name)
-      return caps.vision === 'supported' ? name : null
-    } catch {
-      return null
-    }
+    return installedVisionModel(this.ollamaService)
   }
 
   /**
@@ -756,55 +746,11 @@ export default class OllamaController {
         serialDevices: list(process.env.SERIAL_DEVICES),
       }
     }
-    if (process.env.COMFY_URL) {
-      deps.image = {
-        baseUrl: process.env.COMFY_URL,
-        checkpoint: process.env.COMFY_CHECKPOINT || undefined,
-        save: (png) => saveMedia(png, 'png'),
-        // this chat's model off the card so SDXL fits (12 GB holds one or the other); it reloads for the answer
-        unloadOllama: () => this.ollamaService.unloadModel(chatModel),
-      }
-    }
-    if (process.env.VOICE_URL) {
-      deps.speech = { baseUrl: process.env.VOICE_URL, save: (wav) => saveMedia(wav, 'wav') }
-    }
-    let vision: AgentSetup['vision'] = selectedVision === 'supported' ? 'direct' : 'none'
-    if (vision === 'none' && visionHelper) {
-      vision = 'helper'
-      deps.vision = {
-        visionModel: visionHelper,
-        uploads: images.map((i) => i.dataUrl.replace(/^data:[^;]+;base64,/, '')),
-        loadMedia: async (url) => {
-          const name = url.split('/').pop() ?? ''
-          if (!MEDIA_NAME_RE.test(name) || name.endsWith('.wav')) return null
-          const buf = await readFile(nodePath.join(mediaDir(), name))
-          return buf.toString('base64')
-        },
-        ask: async (model, question, imagesB64, signal) => {
-          const r = await this.ollamaService.chat({
-            model,
-            messages: [
-              {
-                role: 'user',
-                content: [
-                  { type: 'text', text: question },
-                  ...imagesB64.map((b) => ({
-                    type: 'image_url' as const,
-                    image_url: { url: `data:image/png;base64,${b}` },
-                  })),
-                ],
-              },
-            ],
-            think: false,
-            thinkingCapable: true,
-            numCtx: 8192,
-            numPredict: 1024,
-            signal,
-          })
-          return r.message.content
-        },
-      }
-    }
+    const vision = selectedVision === 'supported' ? 'direct' : visionHelper ? 'helper' : 'none'
+    Object.assign(deps, mediaTools(
+      this.ollamaService, chatModel, vision === 'helper' ? visionHelper : null,
+      images.map((i) => i.dataUrl.replace(/^data:[^;]+;base64,/, ''))
+    ))
     return {
       names: availableToolNames(deps),
       deps,
@@ -1141,7 +1087,7 @@ export default class OllamaController {
 /** Stage 3: what one chat's tool loop gets. */
 type AgentSetup = {
   names: AgentToolName[]
-  deps: Pick<AgentToolDeps, 'image' | 'speech' | 'vision' | 'shell' | 'hardware'>
+  deps: ReturnType<typeof mediaTools> & Pick<AgentToolDeps, 'shell' | 'hardware'>
   mcp?: Awaited<ReturnType<typeof agentMcpSetup>>
   vision: 'direct' | 'helper' | 'none'
   visionModel?: string

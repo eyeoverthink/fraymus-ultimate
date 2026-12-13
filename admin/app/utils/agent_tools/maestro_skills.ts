@@ -78,6 +78,8 @@ export type Skill = { name: string; description: string; text: string; sha256: s
 
 export function parseFrontmatter(text: string): Record<string, string> {
   const meta: Record<string, string> = {}
+  // Windows workspace checkouts use CRLF. Normalize only for parsing; receipt hashes use raw bytes.
+  text = text.replace(/\r\n/g, '\n')
   if (!text.startsWith('---\n')) return meta
   const end = text.indexOf('\n---', 4)
   if (end < 0) return meta

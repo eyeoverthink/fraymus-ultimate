@@ -53,7 +53,7 @@ export type ToolResult = {
   artifact?: ToolArtifact
 }
 
-export type ToolArtifact = { kind: 'image' | 'audio'; url: string; alt?: string }
+export type ToolArtifact = { kind: 'image' | 'audio' | 'video'; url: string; alt?: string }
 
 export type ToolHandler = (
   args: Record<string, unknown>,

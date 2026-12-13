@@ -20,6 +20,9 @@ export type GateOptions = {
   receiptsDir?: string
   mcpReadOnly?: Record<string, string[]>
   jobId?: string
+  askReason?: string
+  enabled?: () => Promise<boolean>
+  onWaiting?: () => Promise<void>
   onPosted?: (text: string) => void
   now?: () => number
 }
@@ -54,7 +57,8 @@ export async function decideApproval(
   nonce: string,
   receiptsDir?: string
 ): Promise<{ ok: boolean; status?: string; message?: string }> {
-  const a0 = (await store.approvals())[id]
+  const approvals = await store.approvals()
+  const a0 = approvals[id]
   if (!a0) return { ok: false, message: 'no such approval' }
   const given = Buffer.from(String(nonce ?? ''))
   const want = Buffer.from(a0.nonce)
@@ -93,13 +97,18 @@ export async function decideApproval(
 export async function expireApprovals(
   store: DuetStore,
   receiptsDir?: string,
-  reason: 'timeout' | 'restart' = 'timeout'
+  reason: 'timeout' | 'restart' | 'cancelled' = 'timeout',
+  jobId?: string
 ) {
   const now = Date.now()
   const expired = await store.updateApprovals((all) =>
     Object.values(all)
       .filter(
-        (a) => a.status === 'pending' && (reason === 'restart' || Date.parse(a.expiresAt) <= now)
+        (a) =>
+          a.status === 'pending' &&
+          (reason === 'cancelled'
+            ? !!jobId && a.jobId === jobId
+            : reason === 'restart' || Date.parse(a.expiresAt) <= now)
       )
       .map((a) => {
         a.status = 'expired'
@@ -132,8 +141,14 @@ export function gateTools(
   const out: Record<string, ToolHandler> = {}
   for (const [name, handler] of Object.entries(tools)) {
     out[name] = async (args, ctx) => {
+      const invoke = async () => {
+        if ((opts.enabled && !(await opts.enabled())) || ctx.signal?.aborted)
+          return { ok: false, content: 'Execution stopped.', summary: 'Execution stopped' }
+        return handler(args, ctx)
+      }
       const risk = classifyToolCall(name, args, { mcpReadOnly: opts.mcpReadOnly })
-      if (risk.level !== 'high') return handler(args, ctx)
+      if (risk.level !== 'high' && !opts.askReason) return invoke()
+      const reason = [risk.reason, opts.askReason].filter(Boolean).join('; ')
       const timeoutMs = await opts.timeoutMs()
       const now = opts.now ?? Date.now
       const a: DuetApproval = {
@@ -141,34 +156,36 @@ export function gateTools(
         jobId: opts.jobId,
         tool: name,
         args,
-        risk: risk.reason,
+        risk: reason,
         status: 'pending',
         createdAt: new Date(now()).toISOString(),
         expiresAt: new Date(now() + timeoutMs).toISOString(),
         nonce: randomBytes(16).toString('hex'),
       }
+      await opts.onWaiting?.()
       await opts.store.updateApprovals((all) => {
         all[a.id] = a
       })
-      const shown = JSON.stringify(args).slice(0, 600)
+      const shown = JSON.stringify(args)
       await opts.store.post({
         role: 'duet',
         kind: 'approval',
         approvalId: a.id,
         jobId: opts.jobId,
-        text: `Approval needed: ${name} (${risk.reason}).\n${shown}\nExpires in ${Math.round(timeoutMs / 1000)} s if unanswered.`,
+        text: `Approval needed: ${name} (${reason}).\n${shown}\nExpires in ${Math.round(timeoutMs / 1000)} s if unanswered.`,
       })
       opts.onPosted?.(`Approval needed: ${name}`)
       const pollMs = opts.pollMs ?? 1000
       while (true) {
         if (ctx.signal?.aborted) break
-        const cur = (await opts.store.approvals())[a.id]
+        const pending = await opts.store.approvals()
+        const cur = pending[a.id]
         if (cur?.status === 'pending' && Date.parse(cur.expiresAt) <= Date.now()) {
           await expireApprovals(opts.store, opts.receiptsDir)
           continue
         }
         if (cur && cur.status !== 'pending') {
-          if (cur.status === 'approved' && cur.decidedBy === 'user') return handler(args, ctx)
+          if (cur.status === 'approved' && cur.decidedBy === 'user') return invoke()
           return {
             ok: false,
             content: JSON.stringify({
@@ -180,6 +197,7 @@ export function gateTools(
         }
         await new Promise((r) => setTimeout(r, pollMs))
       }
+      if (opts.jobId) await expireApprovals(opts.store, opts.receiptsDir, 'cancelled', opts.jobId)
       return {
         ok: false,
         content: 'Error: cancelled while waiting for approval.',
