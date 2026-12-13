@@ -33,7 +33,13 @@ services:
       - AGENT_VIDEO=${AGENT_VIDEO:-1}
       - COMFY_VIDEO_WORKFLOW=${COMFY_VIDEO_WORKFLOW:-}
       - AGENT_VISION_MODEL=qwen3-vl:8b
-      - NOMAD_CONTEXT_OVERRIDES=qwen3:14b=16384
+      # huihui_ai/qwen3-abliterated:14b (Maestro's chat model) was floored at 4096; 8192 keeps it fully on the 12 GB GPU.
+      # hermes3:8b is small enough for 16K on the same card.
+      - NOMAD_CONTEXT_OVERRIDES=qwen3:14b=16384,huihui_ai/qwen3-abliterated:14b=8192,hermes3:8b=16384
+      # Maestro chat only: offer just Hindsight recall + retain (the other 9 tools are ~9 KB of schema every turn) and
+      # shorten MCP schema descriptions. Set AGENT_MCP_TRIM=off and AGENT_MCP_COMPACT=0 to get every tool back.
+      - AGENT_MCP_TRIM=${AGENT_MCP_TRIM:-hindsight=recall+retain}
+      - AGENT_MCP_COMPACT=${AGENT_MCP_COMPACT:-1}
       # stage 4: MCP servers come from /app/storage/mcp/servers.json (NOMAD's own file); run_shell is off unless the
       # ai.runShell setting is on and runs in throwaway containers from this local image (never pulled);
       # hardware_bridge reports MQTT (the opt-in broker below) and serial devices honestly
