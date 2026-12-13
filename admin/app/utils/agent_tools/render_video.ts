@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { lstat, mkdtemp, readFile, rm } from 'node:fs/promises'
+import { access, lstat, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { promisify } from 'node:util'
@@ -13,17 +13,53 @@ const moves = ['still', 'push_in', 'pull_out', 'pan_left', 'pan_right']
 const fps = 24
 let busy = false
 
+const NEED_IMAGE =
+  'Every shot needs a real image_url returned by generate_image (it starts with /api/agent-media/). Call generate_image first, then pass its image_url. Never invent or guess URLs.'
+// Fonts that ship in the admin image, first one found wins.
+const FONTS = [
+  '/usr/share/fonts/opentype/urw-base35/NimbusSans-Bold.otf',
+  '/usr/share/fonts/truetype/noto/NotoSansMono-Bold.ttf',
+]
+
+/** Plain one-line text for an overlay: control characters and runs of whitespace collapse, length is capped. */
+export function cleanText(value: unknown, max: number): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const t = value.replace(/\p{Cc}+/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, max)
+  return t || undefined
+}
+
+/** Greedy word wrap; a word longer than the line is split. */
+export function wrapText(text: string, maxChars: number): string {
+  const lines: string[] = []
+  let line = ''
+  for (let word of text.split(' ')) {
+    while (word.length > maxChars) {
+      if (line) lines.push(line)
+      lines.push(word.slice(0, maxChars))
+      line = ''
+      word = word.slice(maxChars)
+    }
+    if (line && line.length + 1 + word.length > maxChars) {
+      lines.push(line)
+      line = word
+    } else line = line ? line + ' ' + word : word
+  }
+  if (line) lines.push(line)
+  return lines.join('\n')
+}
+
 export const videoSchema = {
   type: 'function',
   function: {
     name: 'render_video',
     description:
-      'Animate 1–6 generated stills into a local MP4 (max 30 seconds). Use exact image_url and optional audio_url from tool results. Center crop; time shots to fit narration.',
+      'Turn 1–6 generated pictures into a local MP4 (max 30 s; shot seconds add up to the video length). Every shot image must be an image_url returned by generate_image: call generate_image first, never invent URLs. Optional title and per-shot text are burned into the video. Leave audio out unless you have a synthesize_audio URL.',
     parameters: {
       type: 'object',
       properties: {
         format: { type: 'string', enum: Object.keys(formats) },
-        audio: { type: 'string', description: 'Optional generated WAV URL' },
+        audio: { type: 'string', description: 'Optional WAV URL from synthesize_audio; omit for a silent video' },
+        title: { type: 'string', description: 'Title shown at the top for the whole video (optional, 80 characters)' },
         shots: {
           type: 'array',
           minItems: 1,
@@ -31,7 +67,8 @@ export const videoSchema = {
           items: {
             type: 'object',
             properties: {
-              image: { type: 'string' },
+              image: { type: 'string', description: 'image_url returned by generate_image' },
+              text: { type: 'string', description: 'Caption shown during this shot (optional, 120 characters)' },
               seconds: { type: 'integer', minimum: 1, maximum: 10 },
               motion: { type: 'string', enum: moves },
             },
@@ -54,24 +91,41 @@ export function storyboard(args: Record<string, unknown>) {
   let duration = 0
   const shots = args.shots.map((shot) => {
     const image = mediaAsset(shot?.image, 'image')
-    if (!image) throw new Error('Use a generated /api/agent-media/ image URL for every shot')
+    if (!image) throw new Error(NEED_IMAGE)
     const seconds = shot.seconds
     if (!Number.isInteger(seconds) || seconds < 1 || seconds > 10)
       throw new Error('Each shot needs 1–10 whole seconds')
     duration += seconds
     const motion = shot.motion ?? 'still'
     if (!moves.includes(motion)) throw new Error('Unknown camera move')
-    return { image, frames: seconds * fps, motion: String(motion) }
+    return { image, frames: seconds * fps, motion: String(motion), text: cleanText(shot.text, 120) }
   })
   if (duration > 30) throw new Error('Maximum duration is 30 seconds')
-  const audio = mediaAsset(args.audio, 'audio')
-  if (args.audio !== undefined && !audio) throw new Error('Use a generated WAV URL for audio')
-  return { shots, width, height, duration, audio }
+  // An empty or blank audio field means "no narration", the same as leaving it out.
+  const blank = args.audio == null || (typeof args.audio === 'string' && !args.audio.trim())
+  const audio = blank ? null : mediaAsset(args.audio, 'audio')
+  if (!blank && !audio) throw new Error('audio must be a WAV URL from synthesize_audio; leave it out for a silent video')
+  return { shots, width, height, duration, audio, title: cleanText(args.title, 80) }
 }
 
 type Board = ReturnType<typeof storyboard>
 
-function filters({ shots, width, height }: Board) {
+type Overlays = { font: string; title: string | null; shots: Array<string | null> }
+const SAFE_PATH = /^[A-Za-z0-9_./-]+$/
+
+/** drawtext reads its text from a file (expansion off), so the text never touches the filter syntax or a shell. */
+function overlay(font: string, file: string, size: number, y: string) {
+  if (!SAFE_PATH.test(font) || !SAFE_PATH.test(file)) throw new Error('Unsafe overlay path')
+  return (
+    'drawtext=fontfile=' + font + ':textfile=' + file + ':expansion=none:fontcolor=white:fontsize=' + size +
+    ':borderw=' + Math.max(2, Math.round(size / 14)) + ':bordercolor=black:x=(w-text_w)/2:y=' + y
+  )
+}
+const titleSize = (b: Board) => Math.round(Math.min(b.width, b.height) / 9)
+const captionSize = (b: Board) => Math.round(Math.min(b.width, b.height) / 16)
+
+export function filters(board: Board, over?: Overlays) {
+  const { shots, width, height } = board
   const tracks = shots.map(({ frames, motion }, i) => {
     const t = `on/${frames - 1}`
     const zoom =
@@ -83,19 +137,45 @@ function filters({ shots, width, height }: Board) {
             ? '1.16'
             : '1'
     const x = motion === 'pan_left' ? `1-${t}` : motion === 'pan_right' ? t : '0.5'
+    const cap = over?.shots[i] ? ',' + overlay(over.font, over.shots[i]!, captionSize(board), 'h*0.74-text_h/2') : ''
     return (
       `[${i}:v]scale=${width * 2}:${height * 2}:force_original_aspect_ratio=increase,` +
       `crop=${width * 2}:${height * 2},format=yuv444p,` +
       `zoompan=z='${zoom}':x='(iw-iw/zoom)*(${x})':y='(ih-ih/zoom)/2':d=${frames}:s=${width}x${height}:fps=${fps},` +
-      `trim=end_frame=${frames},setsar=1,format=yuv420p[v${i}]`
+      `trim=end_frame=${frames},setsar=1,format=yuv420p${cap}[v${i}]`
     )
   })
-  return (
-    tracks.join(';') +
-    ';' +
-    shots.map((_, i) => `[v${i}]`).join('') +
-    `concat=n=${shots.length}:v=1:a=0[out]`
-  )
+  const joined = tracks.join(';') + ';' + shots.map((_, i) => `[v${i}]`).join('') + `concat=n=${shots.length}:v=1:a=0`
+  return over?.title
+    ? joined + '[cat];[cat]' + overlay(over.font, over.title, titleSize(board), 'h*0.1') + '[out]'
+    : joined + '[out]'
+}
+
+/** Writes each overlay text, wrapped to the frame width, into the temp dir. null: text wanted but no font exists. */
+async function writeOverlays(board: Board, dir: string): Promise<Overlays | null> {
+  const none: Overlays = { font: '', title: null, shots: board.shots.map(() => null) }
+  if (!board.title && !board.shots.some((s) => s.text)) return none
+  let font = ''
+  for (const f of FONTS) {
+    if (await access(f).then(() => true, () => false)) {
+      font = f
+      break
+    }
+  }
+  if (!font) return null
+  const put = async (name: string, text: string, size: number) => {
+    const file = join(dir, name)
+    const chars = Math.max(6, Math.floor((board.width * 0.86) / (size * 0.6)))
+    await writeFile(file, wrapText(text, chars))
+    return file
+  }
+  return {
+    font,
+    title: board.title ? await put('title.txt', board.title, titleSize(board)) : null,
+    shots: await Promise.all(
+      board.shots.map((s, i) => (s.text ? put('shot' + i + '.txt', s.text, captionSize(board)) : null))
+    ),
+  }
 }
 
 function failure(message: string, status = 'error'): ToolResult {
@@ -161,6 +241,8 @@ export async function renderVideo(
     }
     temp = await mkdtemp(join(tmpdir(), 'duet-video-'))
     const file = join(temp, 'cut.mp4')
+    const overlays = await writeOverlays(board, temp)
+    if (!overlays) return failure('No font is installed for title or caption text. Render again without title/text.')
     await exec(
       'ffmpeg',
       [
@@ -171,7 +253,7 @@ export async function renderVideo(
         '-filter_complex_threads',
         '2',
         '-filter_complex',
-        filters(board),
+        filters(board, overlays),
         '-map',
         '[out]',
         ...(audio ? ['-map', `${shots.length}:a:0`, '-c:a', 'aac', '-af', 'apad'] : []),

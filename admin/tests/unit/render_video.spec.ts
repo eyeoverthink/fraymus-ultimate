@@ -5,7 +5,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { createHash } from 'node:crypto'
-import { storyboard, renderVideo } from '../../app/utils/agent_tools/render_video.js'
+import { storyboard, renderVideo, cleanText, wrapText, filters } from '../../app/utils/agent_tools/render_video.js'
 import { artifactMarkdown, mediaAsset, mediaRange, saveMedia } from '../../app/utils/agent_media.js'
 import { dedupeAgentMedia } from '../../inertia/lib/agent_media_md.js'
 import { generateVideo, motionGraph } from '../../app/utils/agent_tools/generate_video.js'
@@ -119,6 +119,15 @@ test(
         motion,
         seconds: 1,
       }))
+      const texted = await renderVideo(
+        { shots: [{ ...shots[0], text: "hello from 'Fraymus': 100%" }], format: 'portrait', title: 'Fraymus', audio: '' },
+        undefined,
+        dir
+      )
+      assert.ok(texted.ok, texted.summary)
+      const plain = await renderVideo({ shots: [shots[0]], format: 'portrait' }, undefined, dir)
+      assert.ok(plain.ok, plain.summary)
+      assert.notEqual(JSON.parse(texted.content).sha256, JSON.parse(plain.content).sha256)
       const short = await renderVideo({ shots: shots.slice(0, 1), audio }, undefined, dir)
       assert.match(short.summary, /at least 2 seconds/)
       for (const args of [
@@ -168,3 +177,30 @@ test(
     }
   }
 )
+
+test('blank audio counts as no audio; invented image URLs get a message that points to generate_image', () => {
+  for (const audio of ['', '   ', null, undefined])
+    assert.equal(storyboard({ shots: [shot], audio }).audio, null)
+  assert.throws(() => storyboard({ shots: [shot], audio: 'https://x/y.wav' }), /synthesize_audio/)
+  for (const bad of ['5f3d4e6a0c6b2', 'https://example.com/a.png', '/api/agent-media/nope', ''])
+    assert.throws(() => storyboard({ shots: [{ ...shot, image: bad }] }), /generate_image/)
+})
+
+test('title and shot text are cleaned, capped and wrapped; they only ever reach ffmpeg through text files', () => {
+  assert.equal(cleanText('  Hello\n\tFraymus\u0000  ', 80), 'Hello Fraymus')
+  assert.equal(cleanText('x'.repeat(500), 80)?.length, 80)
+  assert.equal(cleanText('   ', 80), undefined)
+  assert.equal(cleanText(42, 80), undefined)
+  assert.equal(wrapText('hello from Fraymus today', 12), 'hello from\nFraymus\ntoday')
+  assert.equal(wrapText('abcdefghij', 4), 'abcd\nefgh\nij')
+  const evil = "x':drawtext=text=%{pid};[y]"
+  const board = storyboard({ shots: [{ ...shot, text: evil }], format: 'portrait', title: evil })
+  assert.equal(board.title, evil)
+  const g = filters(board, { font: '/f/Bold.otf', title: '/tmp/t/title.txt', shots: ['/tmp/t/shot0.txt'] })
+  assert.ok(!g.includes('drawtext=text'), 'text must not be inlined')
+  assert.equal(g.match(/drawtext=/g)?.length, 2)
+  assert.match(g, /expansion=none/)
+  assert.match(g, /\[cat\];\[cat\]drawtext=.*\[out\]$/)
+  assert.ok(!filters(board).includes('drawtext'))
+  assert.throws(() => filters(board, { font: "/f/a'b.otf", title: null, shots: [null] }) && filters(board, { font: "/f/a'b.otf", title: '/t.txt', shots: [null] }))
+})
