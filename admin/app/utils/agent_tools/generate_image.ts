@@ -234,7 +234,7 @@ export async function generateImage(args: ImageArgs, deps: GenerateImageDeps): P
         steps,
         seed,
         seconds,
-        note: 'The image is shown to the user under your answer automatically: do not paste it, its URL or any markdown image into your answer. Describe briefly what you asked for; you cannot see the image yourself unless you call analyze_image on it.',
+        note: 'The image is shown to the user under your answer automatically: do not paste it, its URL or any markdown image into your answer. Describe briefly what you asked for; you cannot see the image yourself unless you call analyze_image on it. If the user wants a video, call render_video next with this exact image_url as the shot image.',
       }),
       summary: `image ${width}×${height} in ${seconds} s`,
       artifact: { kind: 'image', url: saved.url, alt: prompt.slice(0, 120) },
