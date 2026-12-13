@@ -74,6 +74,14 @@ export async function appendWorkspaceReceipt(
   return { hash, seq: lines.length }
 }
 
+/** One-line catalog description: first sentence, at most 90 characters (the full text is in list_capabilities / the skill). */
+export function shortDescription(text: string, max = 90): string {
+  const t = String(text ?? '').replace(/\s+/g, ' ').trim()
+  const m = /^(.+?[.!?])(\s|$)/.exec(t)
+  const s = m && m[1].length >= 20 ? m[1] : t
+  return s.length > max ? s.slice(0, max - 1).trimEnd() + '…' : s
+}
+
 export type Skill = { name: string; description: string; text: string; sha256: string; bytes: number }
 
 export function parseFrontmatter(text: string): Record<string, string> {
@@ -186,7 +194,7 @@ export async function buildMaestroContext(
   if (catalog.length) {
     parts.push(
       '## MAESTRO SKILLS (/work/skills; load one with read_skill(name), or the user writes @name)',
-      ...catalog.map((s) => `- ${s.name}: ${s.description}`),
+      ...catalog.map((s) => '- ' + s.name + ': ' + shortDescription(s.description)),
       ''
     )
   }
@@ -197,6 +205,9 @@ export async function buildMaestroContext(
       'Only the skills listed above exist. If you are unsure of a name, call list_capabilities (it lists every skill ' +
         'and tool, one line each) instead of guessing; read_skill also resolves common aliases ' +
         '(image-creation -> creative-media) and suggests the closest matches for unknown names.',
+      ...(opts.tools.includes('run_shell')
+        ? ['After read_skill, DO the task: run the commands from the skill yourself with run_shell. Never just describe them or ask "shall I proceed".']
+        : []),
       ''
     )
   }
