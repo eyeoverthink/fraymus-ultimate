@@ -44,6 +44,7 @@ export function classifyToolCall(
       'browse_url',
       'query_knowledge_base',
       'read_skill',
+      'list_capabilities',
       'execute_python',
       'analyze_image',
     ].includes(name)
