@@ -70,6 +70,31 @@ export const CAPABILITY_ALIASES: Readonly<Record<string, string>> = {
 /** Hidden tool-name aliases for the listing (a model that calls tool_discovery(...) directly gets the list). */
 export const LIST_TOOL_ALIASES = ['tool_discovery', 'list_tools', 'list_skills', 'skill_discovery'] as const
 
+/** Does a skill's text contain commands to run (python3 /work/tools/x.py, ffmpeg ..., git ...)? */
+export function skillHasCommands(text: string): boolean {
+  return /(^|\n)[ \t]*(\$ )?(python3?|ffmpeg|ffprobe|npm|npx|node|git|gh|bash|sh|curl|vercel|pip3?|echo)[ \t]+\S/.test(String(text ?? ''))
+}
+
+/**
+ * The line put at the TOP of a loaded skill (the head survives context trimming): which tool carries out the skill's
+ * commands, and to act rather than describe. A small model that reads a skill and then explains it instead of doing
+ * it is the failure this prevents. Names a tool only when this chat really has it.
+ */
+export function skillActionHint(skillText: string, toolNames: readonly string[]): string {
+  if (!skillHasCommands(skillText)) return ''
+  if (toolNames.includes('run_shell'))
+    return (
+      '[DO THIS NOW, do not describe it: run the skill\'s commands yourself with run_shell(command) (sandbox; /work is ' +
+      'the workspace). Fill any missing value with a sensible default, call run_shell with the COMPLETE command ' +
+      'including every --option, check the result (ls, ffprobe), then report the real output and file path. Ask the ' +
+      'user only when something essential is missing; never ask "shall I proceed".]\n\n'
+    )
+  return (
+    '[This skill\'s commands need a shell, and this chat has no run_shell tool. Do NOT claim you ran them. Tell the ' +
+    'user to turn on "Let the assistant run shell commands" in Settings > Models, then ask again.]\n\n'
+  )
+}
+
 export type CapabilityEntry = { name: string; kind: 'skill' | 'tool'; description: string }
 export type ToolSchemaLike = { function: { name: string; description?: string } }
 
@@ -220,6 +245,8 @@ export function formatCapabilities(entries: readonly CapabilityEntry[], query = 
   out.push(...(skills.length ? skills.map((s) => '- ' + s.name + ': ' + s.description) : ['- (none)']))
   out.push('', 'TOOLS IN THIS CHAT (' + tools.length + ') - call these directly; they are not skills:')
   out.push(...(tools.length ? tools.map((t) => '- ' + t.name + ': ' + t.description) : ['- (none)']))
+  if (tools.some((t) => t.name === 'run_shell'))
+    out.push('', 'To carry out a skill\'s commands (python3 /work/tools/..., ffmpeg ...) call run_shell(command) yourself.')
   if (!q) {
     const offered = new Set(entries.filter((e) => e.kind === 'tool').map((e) => e.name))
     const off = AGENT_TOOL_SCHEMAS.map((s) => s.function.name).filter((n) => !offered.has(n))
@@ -277,9 +304,14 @@ export function discoveringReadSkillTool(opts: DiscoveryOptions): ToolHandler {
     )
     if (r.kind === 'skill') {
       const res = await load({ ...args, name: r.name }, ctx)
-      if (r.via === 'alias' && res.ok)
-        return { ...res, content: '["' + asked + '" is an alias: loaded skill ' + r.name + ']\n\n' + res.content, summary: res.summary + ' (alias ' + asked + ')' }
-      return res
+      if (!res.ok) return res
+      const hint = skillActionHint(res.content, entries.filter((e) => e.kind === 'tool').map((e) => e.name))
+      const alias = r.via === 'alias' ? '["' + asked + '" is an alias: loaded skill ' + r.name + ']\n' : ''
+      return {
+        ...res,
+        content: alias + hint + res.content,
+        summary: res.summary + (r.via === 'alias' ? ' (alias ' + asked + ')' : ''),
+      }
     }
     if (r.kind === 'list') {
       const res = await list({}, ctx)

@@ -147,3 +147,43 @@ test('skills seed: copies only missing skills, never overwrites, appends README 
   assert.ok((await syncSeedSkills(path.join(seed, 'skills'), empty)).skippedReason)
   assert.deepEqual(addReadmeRows('x', []).added, [])
 })
+
+test('acting on skills: a loaded skill with commands says which tool runs them, at the top', async () => {
+  const root = await workspace({ 'video-creation': 'Make narrated MP4s.', 'skill-creator': 'Make a skill.' })
+  await writeFile(
+    path.join(root, 'skills', 'video-creation', 'SKILL.md'),
+    '---\nname: video-creation\ndescription: Make narrated MP4s.\n---\n\n## One command\n    python3 /work/tools/make_video.py --text "x" --out /work/videos/a.mp4\n'
+  )
+  const withShell = chat(root)
+  withShell.schemas.push({ type: 'function', function: { name: 'run_shell', description: 'Run a shell command.' } })
+  const a = await withShell.tools.read_skill({ name: 'video-creation' }, ctx)
+  assert.equal(a.ok, true)
+  assert.match(a.content, /^\[DO THIS NOW, do not describe it: run the skill's commands yourself with run_shell\(command\)/)
+  assert.ok(a.content.indexOf('DO THIS NOW') < a.content.indexOf('python3 /work/tools/make_video.py'))
+  assert.match(a.content, /never ask "shall I proceed"/)
+  // via an alias the alias note comes first, then the hint, then the skill
+  const viaAlias = await withShell.tools.read_skill({ name: 'video' }, ctx)
+  assert.match(viaAlias.content, /^\["video" is an alias: loaded skill video-creation\]\n\[DO THIS NOW/)
+  // an instructions-only skill gets no hint
+  const plain = await withShell.tools.read_skill({ name: 'skill-creator' }, ctx)
+  assert.ok(!plain.content.includes('DO THIS NOW'))
+  // no run_shell in the chat: it says so and does not claim a tool that is not there
+  const noShell = chat(root)
+  const b = await noShell.tools.read_skill({ name: 'video-creation' }, ctx)
+  assert.match(b.content, /^\[This skill's commands need a shell, and this chat has no run_shell tool\. Do NOT claim you ran them/)
+  assert.match(b.content, /Settings > Models/)
+  // the listing names the tool that runs skill commands only when the chat has it
+  assert.match((await withShell.tools.list_capabilities({}, ctx)).content, /call run_shell\(command\) yourself/)
+  assert.ok(!(await noShell.tools.list_capabilities({}, ctx)).content.includes('run_shell(command) yourself'))
+})
+
+test('acting on skills: startup instructions are short and say to act when run_shell is there', async () => {
+  const long = 'First sentence is the point of this skill. ' + 'More detail that should not be in the startup catalog. '.repeat(6)
+  const root = await workspace({ 'video-creation': long })
+  const withShell = await buildMaestroContext('hi', root, { tools: ['run_shell', 'read_skill', 'list_capabilities'] })
+  assert.match(withShell.system, /- video-creation: First sentence is the point of this skill\.\n/)
+  assert.ok(!withShell.system.includes('More detail'))
+  assert.match(withShell.system, /After read_skill, DO the task: run the commands from the skill yourself with run_shell\./)
+  const without = await buildMaestroContext('hi', root, { tools: ['read_skill', 'list_capabilities'] })
+  assert.ok(!without.system.includes('After read_skill, DO the task'))
+})
