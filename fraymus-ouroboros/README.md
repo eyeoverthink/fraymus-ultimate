@@ -10,6 +10,8 @@ python server.py
 ```
 
 Open the one-time private launch link printed in the terminal (or opened in your browser).
+The page is the agent home: a left rail for Home, Studio, Code, and Factory, a session
+list for local projects, and a Needs you column for approvals waiting on this machine.
 Use Python 3.12, Pillow, and FFmpeg/ffprobe with libx264 on `PATH`. The built-in
 narrator needs Windows PowerShell and System.Speech; elsewhere clear the demo narration
 or import a WAV. Direct previews and code tasks do not need an LLM.

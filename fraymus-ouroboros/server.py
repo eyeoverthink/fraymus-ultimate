@@ -17,7 +17,8 @@ from spine import inference, tools
 from spine.runtime import Runtime, project_for
 
 HERE = Path(__file__).resolve().parent
-STATIC = {"/": "index.html", "/duet": "index.html", "/style.css": "style.css", "/ui.js": "ui.js"}
+STATIC = {"/": "index.html", "/duet": "index.html", "/style.css": "style.css",
+          "/ui.js": "ui.js", "/home.js": "home.js"}
 TYPES = {"html": "text/html; charset=utf-8", "css": "text/css", "js": "text/javascript",
          "png": "image/png", "jpg": "image/jpeg", "wav": "audio/wav", "mp4": "video/mp4"}
 

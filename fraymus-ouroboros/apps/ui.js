@@ -439,6 +439,7 @@
     if (factoryStep?.result) {
       $("factory-out").textContent = JSON.stringify(factoryStep.result, null, 2).slice(0, 6000);
     } else if (initial) $("factory-out").textContent = "No factory receipts in this project.";
+    if (window.FraymusHome) window.FraymusHome.sync(data.projects || [], data.jobs || []);
     const active = (data.jobs || []).find((j) => ["queued", "running", "approval"].includes(j.status));
     state.activeJob = active?.id || null;
     const pending = data.jobs.find(j => j.status === "approval");
@@ -501,8 +502,10 @@
   $("new-project").onclick = async () => {
     const title = window.prompt("Project title", "New production");
     if (!title) return;
+    if (window.FraymusHome) window.FraymusHome.arm();
     const res = await api("/api/projects", { method: "POST", body: { title } });
     await switchProject(res.id);
+    if (window.FraymusHome) window.FraymusHome.showWork();
   };
   $("project").onchange = () => switchProject($("project").value).catch(report);
   document.querySelectorAll(".tab").forEach((tab) => {
