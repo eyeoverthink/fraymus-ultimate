@@ -11,3 +11,10 @@ owner. This product is not made, endorsed or supported by Crosstalk Solutions.
 
 Modifications are listed in CHANGES-OUTPOST.md and marked "Outpost:" in the
 source where they were made.
+
+The Duet agent home frame (left column, rail, titlebar, page column, right
+sidebar) is an original page modeled on the workspace shell of Orca
+(https://github.com/stablyai/orca), Copyright 2026 Lovecast Inc., MIT License.
+Orca's TypeScript is not included. Spaces, sessions, and the agent home follow
+the product surface of Kwant (https://github.com/alexsergivan/kwant),
+AGPL-3.0; no Kwant source is included.

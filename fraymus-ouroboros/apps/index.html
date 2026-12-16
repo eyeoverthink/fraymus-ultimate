@@ -3,145 +3,189 @@
 <head>
   <meta charset="utf-8"/>
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
-  <title>Fraymus Ultimate · Duet</title>
+  <title>Fraymus · Agent home</title>
   <link rel="stylesheet" href="/style.css"/>
 </head>
 <body>
-  <div id="app">
-    <header class="top">
-      <div class="brand-block">
-        <p class="eyebrow">Private production workspace</p>
-        <h1>Fraymus <span>Ultimate</span></h1>
-        <p class="sub">Brief → sourced script → editable shots → verified preview. You decide what leaves the machine.</p>
-      </div>
-      <div class="session">
-        <label>Project
-          <select id="project"></select>
-        </label>
-        <button type="button" id="new-project" class="ghost">New project</button>
-        <p id="budget" class="meta"></p>
-      </div>
-    </header>
-
-    <section class="hero-stage" aria-label="Storyboard stage">
-      <div class="stage-visual" id="stage-visual">
-        <svg viewBox="0 0 720 900" role="img" aria-label="Greenhouse storyboard still">
-          <defs>
-            <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stop-color="#2a3344"/>
-              <stop offset="55%" stop-color="#4a5a48"/>
-              <stop offset="100%" stop-color="#1b221c"/>
-            </linearGradient>
-          </defs>
-          <rect width="720" height="900" fill="url(#sky)"/>
-          <circle cx="520" cy="180" r="70" fill="#f0c57a" opacity=".85"/>
-          <path d="M90 620 L90 380 L360 280 L630 380 L630 620 Z" fill="#9fbba8" opacity=".35" stroke="#dce8d8" stroke-width="3"/>
-          <g stroke="#d7e5d2" stroke-width="2" opacity=".55">
-            <line x1="180" y1="620" x2="180" y2="360"/>
-            <line x1="270" y1="620" x2="270" y2="320"/>
-            <line x1="360" y1="620" x2="360" y2="280"/>
-            <line x1="450" y1="620" x2="450" y2="320"/>
-            <line x1="540" y1="620" x2="540" y2="360"/>
-          </g>
-          <g fill="#6f8f5c">
-            <ellipse cx="200" cy="650" rx="28" ry="12"/><rect x="196" y="590" width="8" height="60"/>
-            <ellipse cx="280" cy="660" rx="28" ry="12"/><rect x="276" y="600" width="8" height="60"/>
-            <ellipse cx="360" cy="655" rx="28" ry="12"/><rect x="356" y="595" width="8" height="60"/>
-          </g>
-        </svg>
-        <video id="preview" aria-label="Selected cut" controls playsinline hidden></video>
-        <video id="comparison" aria-label="Comparison cut" controls muted playsinline hidden></video>
-        <button id="close-compare" hidden>Close comparison</button>
-      </div>
-      <div class="stage-controls">
-        <div class="row">
-          <label>Title <input id="board-title" maxlength="120"/></label>
-          <label>Aspect
-            <select id="aspect">
-              <option value="9:16">9:16</option>
-              <option value="16:9">16:9</option>
-              <option value="1:1">1:1</option>
-            </select>
+  <div id="app" class="app-shell-frame" data-shell-card data-view="work">
+    <div class="shell-row">
+      <aside data-app-left-column>
+        <nav class="app-rail" aria-label="Agent home">
+          <button type="button" data-space="home" aria-pressed="false">Home</button>
+          <button type="button" data-space="studio" aria-pressed="true" class="active">Studio</button>
+          <button type="button" data-space="code" aria-pressed="false">Code</button>
+          <button type="button" data-space="factory" aria-pressed="false">Factory</button>
+        </nav>
+        <div class="session-column">
+          <div class="titlebar-left">
+            <p class="space-name" id="space-name">Studio</p>
+            <button type="button" id="new-project" class="ghost">New session</button>
+          </div>
+          <div id="session-list" aria-label="Sessions"></div>
+          <label class="session-select">Session
+            <select id="project"></select>
           </label>
+          <p id="budget" class="meta"></p>
         </div>
-        <label>Narration · Windows voice when no WAV is selected
-          <textarea id="narration" rows="2" maxlength="280"></textarea>
-        </label>
-        <div class="row">
-          <label>Audio track <select id="audio"></select></label>
-          <button id="upload-audio">Import WAV</button>
-        </div>
-        <div id="timeline" aria-label="Shot timeline"></div>
-        <p class="meta" id="timing"></p>
-        <div id="shots" class="shots"></div>
-        <div class="actions">
-          <button type="button" id="add-shot">Add shot</button>
-          <button type="button" id="render" class="primary">Render preview</button>
-          <button type="button" id="landing" class="ghost">Build landing page</button>
-        </div>
-        <p id="reuse" class="meta" aria-live="polite"></p>
-        <p id="notice" role="status" class="meta"></p>
-      </div>
-    </section>
+      </aside>
 
-    <section class="workgrid">
-      <div class="panel chat-panel">
-        <div class="panel-head">
-          <h2>Duet</h2>
-          <div class="filters">
-            <label>Profile
-              <select id="profile">
-                <option value="duet">Duet</option>
-                <option value="dot">Dot</option>
-                <option value="grok">Grok Bot</option>
-                <option value="claude">Claude</option>
-              </select>
-            </label>
-            <label>Mode
-              <select id="mode">
-                <option value="supervised">Supervised</option>
-                <option value="plan">Plan</option>
-                <option value="ask">Ask</option>
-                <option value="full">Full Access</option>
-              </select>
-            </label>
-            <label>Model <select id="model"></select></label>
+      <div class="shell-main" data-workspace-shell-content data-app-page-column>
+        <header class="titlebar">
+          <div class="titlebar-main">
+            <div>
+              <p class="eyebrow">Local agent</p>
+              <h1>Fraymus <span>Ultimate</span></h1>
+            </div>
+            <button type="button" id="toggle-right" class="ghost" aria-controls="right-sidebar" aria-expanded="false">
+              Needs you <span id="needs-count"></span>
+            </button>
           </div>
+          <p class="sub">Brief → sourced script → editable shots → verified preview. You decide what leaves the machine.</p>
+        </header>
+
+        <section id="agent-home" hidden>
+          <p class="eyebrow">Agent home</p>
+          <h2>Fraymus on this machine</h2>
+          <p>One local agent. Sessions are the projects already stored here. Studio keeps the shot board, Code keeps the isolated checkout, and Factory keeps the versioned tools.</p>
+          <ul class="home-points">
+            <li><strong>Studio</strong> — brief, shots, and a verified MP4 from the local renderer.</li>
+            <li><strong>Code</strong> — a separate checkout, its diff, and local checks.</li>
+            <li><strong>Factory</strong> — forge, persona, Hermes, and the operator-gated RSI toy.</li>
+          </ul>
+          <p id="home-needs" class="meta">No approval is waiting.</p>
+          <div id="home-sessions" aria-label="Sessions in this space"></div>
+          <button type="button" id="open-workspace" class="primary">Open workspace</button>
+        </section>
+
+        <div id="workspace">
+          <section class="hero-stage" aria-label="Storyboard stage">
+            <div class="stage-visual" id="stage-visual">
+              <svg viewBox="0 0 720 900" role="img" aria-label="Greenhouse storyboard still">
+                <defs>
+                  <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stop-color="#2a3344"/>
+                    <stop offset="55%" stop-color="#4a5a48"/>
+                    <stop offset="100%" stop-color="#1b221c"/>
+                  </linearGradient>
+                </defs>
+                <rect width="720" height="900" fill="url(#sky)"/>
+                <circle cx="520" cy="180" r="70" fill="#f0c57a" opacity=".85"/>
+                <path d="M90 620 L90 380 L360 280 L630 380 L630 620 Z" fill="#9fbba8" opacity=".35" stroke="#dce8d8" stroke-width="3"/>
+                <g stroke="#d7e5d2" stroke-width="2" opacity=".55">
+                  <line x1="180" y1="620" x2="180" y2="360"/>
+                  <line x1="270" y1="620" x2="270" y2="320"/>
+                  <line x1="360" y1="620" x2="360" y2="280"/>
+                  <line x1="450" y1="620" x2="450" y2="320"/>
+                  <line x1="540" y1="620" x2="540" y2="360"/>
+                </g>
+                <g fill="#6f8f5c">
+                  <ellipse cx="200" cy="650" rx="28" ry="12"/><rect x="196" y="590" width="8" height="60"/>
+                  <ellipse cx="280" cy="660" rx="28" ry="12"/><rect x="276" y="600" width="8" height="60"/>
+                  <ellipse cx="360" cy="655" rx="28" ry="12"/><rect x="356" y="595" width="8" height="60"/>
+                </g>
+              </svg>
+              <video id="preview" aria-label="Selected cut" controls playsinline hidden></video>
+              <video id="comparison" aria-label="Comparison cut" controls muted playsinline hidden></video>
+              <button id="close-compare" hidden>Close comparison</button>
+            </div>
+            <div class="stage-controls">
+              <div class="row">
+                <label>Title <input id="board-title" maxlength="120"/></label>
+                <label>Aspect
+                  <select id="aspect">
+                    <option value="9:16">9:16</option>
+                    <option value="16:9">16:9</option>
+                    <option value="1:1">1:1</option>
+                  </select>
+                </label>
+              </div>
+              <label>Narration · Windows voice when no WAV is selected
+                <textarea id="narration" rows="2" maxlength="280"></textarea>
+              </label>
+              <div class="row">
+                <label>Audio track <select id="audio"></select></label>
+                <button id="upload-audio">Import WAV</button>
+              </div>
+              <div id="timeline" aria-label="Shot timeline"></div>
+              <p class="meta" id="timing"></p>
+              <div id="shots" class="shots"></div>
+              <div class="actions">
+                <button type="button" id="add-shot">Add shot</button>
+                <button type="button" id="render" class="primary">Render preview</button>
+                <button type="button" id="landing" class="ghost">Build landing page</button>
+              </div>
+              <p id="reuse" class="meta" aria-live="polite"></p>
+              <p id="notice" role="status" class="meta"></p>
+            </div>
+          </section>
+
+          <section class="workgrid">
+            <div class="panel chat-panel">
+              <div class="panel-head">
+                <h2>Duet</h2>
+                <div class="filters">
+                  <label>Profile
+                    <select id="profile">
+                      <option value="duet">Duet</option>
+                      <option value="dot">Dot</option>
+                      <option value="grok">Grok Bot</option>
+                      <option value="claude">Claude</option>
+                    </select>
+                  </label>
+                  <label>Mode
+                    <select id="mode">
+                      <option value="supervised">Supervised</option>
+                      <option value="plan">Plan</option>
+                      <option value="ask">Ask</option>
+                      <option value="full">Full Access</option>
+                    </select>
+                  </label>
+                  <label>Model <select id="model"></select></label>
+                </div>
+              </div>
+              <div id="thread" class="thread"></div>
+              <form id="composer">
+                <textarea id="prompt" rows="3" placeholder="@cinema-director Make a nine-second portrait animatic…"></textarea>
+                <div class="composer-actions">
+                  <button type="submit" class="primary">Send</button>
+                  <button type="button" id="cancel" class="ghost">Cancel job</button>
+                </div>
+              </form>
+            </div>
+
+            <div class="panel">
+              <div class="tabs">
+                <button type="button" class="tab active" data-tab="jobs">Activity</button>
+                <button type="button" class="tab" data-tab="versions">Versions</button>
+                <button type="button" class="tab" data-tab="tools">Tools</button>
+                <button type="button" class="tab" data-tab="factory">Factory</button>
+                <button type="button" class="tab" data-tab="code">Code</button>
+              </div>
+              <div id="tab-jobs" class="tabpane active"></div>
+              <div id="tab-versions" class="tabpane"></div>
+              <div id="tab-tools" class="tabpane"></div>
+              <div id="tab-factory" class="tabpane">
+                <div class="factory-actions">
+                  <button type="button" id="fx-components" class="ghost">List components</button>
+                  <button type="button" id="fx-personas" class="ghost">List personas</button>
+                  <button type="button" id="fx-hermes" class="ghost">Hermes overview</button>
+                  <button type="button" id="fx-rsi" class="ghost">RSI state</button>
+                  <button type="button" id="fx-evolve" class="ghost">RSI evolve</button>
+                </div>
+                <pre id="factory-out" class="meta">Phase 2 factory tools: forge · persona · Hermes · RSI</pre>
+              </div>
+              <div id="tab-code" class="tabpane"></div>
+            </div>
+          </section>
         </div>
-        <div id="thread" class="thread"></div>
-        <form id="composer">
-          <textarea id="prompt" rows="3" placeholder="@cinema-director Make a nine-second portrait animatic…"></textarea>
-          <div class="composer-actions">
-            <button type="submit" class="primary">Send</button>
-            <button type="button" id="cancel" class="ghost">Cancel job</button>
-          </div>
-        </form>
       </div>
 
-      <div class="panel">
-        <div class="tabs">
-          <button type="button" class="tab active" data-tab="jobs">Activity</button>
-          <button type="button" class="tab" data-tab="versions">Versions</button>
-          <button type="button" class="tab" data-tab="tools">Tools</button>
-          <button type="button" class="tab" data-tab="factory">Factory</button>
-          <button type="button" class="tab" data-tab="code">Code</button>
-        </div>
-        <div id="tab-jobs" class="tabpane active"></div>
-        <div id="tab-versions" class="tabpane"></div>
-        <div id="tab-tools" class="tabpane"></div>
-        <div id="tab-factory" class="tabpane">
-          <div class="factory-actions">
-            <button type="button" id="fx-components" class="ghost">List components</button>
-            <button type="button" id="fx-personas" class="ghost">List personas</button>
-            <button type="button" id="fx-hermes" class="ghost">Hermes overview</button>
-            <button type="button" id="fx-rsi" class="ghost">RSI state</button>
-            <button type="button" id="fx-evolve" class="ghost">RSI evolve</button>
-          </div>
-          <pre id="factory-out" class="meta">Phase 2 factory tools: forge · persona · Hermes · RSI</pre>
-        </div>
-        <div id="tab-code" class="tabpane"></div>
-      </div>
-    </section>
+      <aside id="right-sidebar" data-right-sidebar hidden>
+        <h2>Needs you</h2>
+        <div id="needs-you"></div>
+        <p class="meta">Approvals for this local workspace. Nothing here is a hosted gateway.</p>
+      </aside>
+    </div>
   </div>
   <dialog id="approve">
     <form method="dialog" id="approve-form">
@@ -154,6 +198,7 @@
       </menu>
     </form>
   </dialog>
+  <script src="/home.js"></script>
   <script src="/ui.js"></script>
 </body>
 </html>
