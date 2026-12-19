@@ -49,7 +49,7 @@ export type DuetDeps = {
   toolkit: (policy: JobPolicy, model: string, prompt: string) => Promise<DuetToolkit>
   watchDeps: () => Promise<WatchDeps>
   notify?: (text: string) => Promise<unknown>
-  numCtx?: (model: string) => number
+  numCtx?: (model: string) => number | Promise<number>
   receiptsDir?: string
   log?: (msg: string) => void
 }
@@ -271,7 +271,7 @@ export class DuetEngine {
           },
         ]
       }
-      const numCtx = policy.gatewayModel ? undefined : this.d.numCtx?.(model)
+      const numCtx = policy.gatewayModel ? undefined : await this.d.numCtx?.(model)
       const schemaTokens = estimateTokens(JSON.stringify(schemas))
       let answer = ''
       let step = rounds

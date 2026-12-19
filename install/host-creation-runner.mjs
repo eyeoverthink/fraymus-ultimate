@@ -51,10 +51,17 @@ function hasNul(value) {
   return typeof value === 'string' && value.includes('\0')
 }
 
+const CHILD_SECRET_KEYS = [
+  'FRAYMUS_HOST_TOKEN',
+  'FRAYMUS_MIRROR_ADMIN_TOKEN',
+  'APP_KEY',
+  'DB_PASSWORD',
+  'CREATOR_PACKS_APP_KEY',
+]
+
 function childEnv(incoming) {
   const env = { ...process.env }
-  delete env.FRAYMUS_HOST_TOKEN
-  delete env.FRAYMUS_MIRROR_ADMIN_TOKEN
+  for (const key of CHILD_SECRET_KEYS) delete env[key]
   const source = incoming && typeof incoming === 'object' && !Array.isArray(incoming) ? incoming : {}
   for (const key of ENV_KEYS) {
     if (typeof source[key] !== 'string' || hasNul(source[key])) continue
@@ -158,47 +165,53 @@ async function readMediaFile(file, roots, startedAt, before) {
   if (!allowed.some((root) => parentReal === root || parentReal.startsWith(`${root}${sep}`))) return null
   let handle
   try {
-    handle = await open(resolved, constants.O_RDONLY | (constants.O_NOFOLLOW || 0))
+    handle = await open(resolved, constants.O_RDONLY | (constants.O_NOFOLLOW || 0) | (constants.O_NONBLOCK || 0))
   } catch {
     return null
   }
   try {
     const info = await handle.stat()
     if (!info.isFile() || info.size === 0 || info.size > 40_000_000) return null
+    if (info.mtimeMs < startedAt) return null
     const previous = before.get(resolved)
     if (previous !== undefined && info.mtimeMs <= previous) return null
-    if (previous === undefined && info.mtimeMs < startedAt) return null
     return { ext: spec.ext, kind: spec.kind, data: (await handle.readFile()).toString('base64'), mtime: info.mtimeMs }
   } finally {
     await handle.close()
   }
 }
 
-async function publishTurnMedia(stage, kind, startedAt, before, text, env) {
-  const roots = [stage, tmpdir(), codexGeneratedImages(env)].filter(Boolean)
-  const candidates = []
-  const seen = new Set()
-  const add = (file) => {
-    if (!file || seen.has(file)) return
-    seen.add(file)
-    candidates.push(file)
-  }
-  for (const file of await listFiles(stage)) add(file)
-  for (const file of await listFiles(codexGeneratedImages(env))) {
-    if (!before.has(resolve(file))) add(file)
-  }
-  for (const file of mediaRefsFromText(text)) add(file)
+async function publishTurnMedia(stage, kind, startedAt, before, refs, env) {
   const found = []
-  for (const file of candidates) {
-    const read = await readMediaFile(file, roots, startedAt, before)
+  for (const file of await listFiles(stage)) {
+    const read = await readMediaFile(file, [stage], startedAt, before)
     if (read && read.kind === kind) found.push(read)
+  }
+  if (!found.length) {
+    const roots = [stage, tmpdir(), codexGeneratedImages(env)].filter(Boolean)
+    const seen = new Set()
+    for (const file of refs) {
+      if (!file || seen.has(file)) continue
+      seen.add(file)
+      const read = await readMediaFile(file, roots, startedAt, before)
+      if (read && read.kind === kind) found.push(read)
+    }
   }
   found.sort((a, b) => b.mtime - a.mtime)
   const pick = found[0]
   return pick ? { ext: pick.ext, data: pick.data } : null
 }
 
-await unlink(socketPath).catch(() => {})
+try {
+  const existing = await lstat(socketPath)
+  if (!existing.isSocket()) {
+    console.error('refusing to replace a path that is not a socket')
+    process.exit(2)
+  }
+  await unlink(socketPath)
+} catch (error) {
+  if (!error || error.code !== 'ENOENT') throw error
+}
 
 const server = createServer((socket) => {
   socket.setEncoding('utf8')
@@ -258,7 +271,7 @@ async function handleRequest(socket, line) {
   let cwd = typeof request.cwd === 'string' && request.cwd.startsWith('/') && !hasNul(request.cwd) ? request.cwd : undefined
   let stage = null
   const media = request.media && typeof request.media === 'object' && !Array.isArray(request.media) ? request.media : null
-  const before = await snapshotDir(codexGeneratedImages(env))
+  const before = media ? await snapshotDir(codexGeneratedImages(env)) : new Map()
   let startedAt = Date.now()
   if (media) {
     stage = await mkdtemp(join(tmpdir(), 'fraymus-host-'))
@@ -300,16 +313,26 @@ async function handleRequest(socket, line) {
   }
   let stdout = ''
   let stderr = ''
+  let carryOut = ''
+  let carryErr = ''
+  const refs = new Set()
   const cap = (current, piece, max) => {
     const next = current + piece
     return next.length <= max ? next : next.slice(0, max)
   }
+  const notePaths = (carry, piece) => {
+    const window = carry + piece
+    for (const file of mediaRefsFromText(window)) refs.add(file)
+    return window.slice(-400)
+  }
   child.stdout?.setEncoding('utf8')
   child.stderr?.setEncoding('utf8')
   child.stdout?.on('data', (piece) => {
+    carryOut = notePaths(carryOut, piece)
     stdout = cap(stdout, piece, 2_000_000)
   })
   child.stderr?.on('data', (piece) => {
+    carryErr = notePaths(carryErr, piece)
     stderr = cap(stderr, piece, 64_000)
   })
   let finished = false
@@ -344,6 +367,7 @@ async function handleRequest(socket, line) {
     if (killTimer) clearTimeout(killTimer)
     if (cancelled) stopGroup('SIGKILL')
     if (stage) void rm(stage, { recursive: true, force: true })
+    socket.off('close', onClose)
     reply(socket, { code: null, stdout, stderr: error.message })
   })
   child.on('close', (code) => {
@@ -354,12 +378,13 @@ async function handleRequest(socket, line) {
       let published = null
       try {
         if (stage && media && (media.kind === 'image' || media.kind === 'video')) {
-          published = await publishTurnMedia(stage, media.kind, startedAt, before, `${stdout}\n${stderr}`, env)
+          published = await publishTurnMedia(stage, media.kind, startedAt, before, [...refs], env)
         }
       } catch {
         published = null
       }
       if (stage) await rm(stage, { recursive: true, force: true }).catch(() => {})
+      socket.off('close', onClose)
       reply(socket, { code, stdout, stderr, ...(published ? { media: published } : {}) })
     })()
   })

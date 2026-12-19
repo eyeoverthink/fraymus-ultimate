@@ -12,7 +12,13 @@ import { dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import type { ToolArtifact, ToolResult } from '../agent_tools/agent_loop.js'
 import { mediaAsset, mediaDir, saveMedia, type MediaExt } from '../agent_media.js'
 
-const CHILD_SECRET_KEYS = ['FRAYMUS_HOST_TOKEN', 'FRAYMUS_MIRROR_ADMIN_TOKEN']
+const CHILD_SECRET_KEYS = [
+  'FRAYMUS_HOST_TOKEN',
+  'FRAYMUS_MIRROR_ADMIN_TOKEN',
+  'APP_KEY',
+  'DB_PASSWORD',
+  'CREATOR_PACKS_APP_KEY',
+]
 
 function childEnv(extra?: Record<string, string>): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env, ...extra }
@@ -374,7 +380,7 @@ async function readInsideRoots(
     }
   }
   if (!allowed.some((root) => parentReal === root || parentReal.startsWith(`${root}${sep}`))) return null
-  const flags = constants.O_RDONLY | (constants.O_NOFOLLOW || 0)
+  const flags = constants.O_RDONLY | (constants.O_NOFOLLOW || 0) | (constants.O_NONBLOCK || 0)
   let handle: Awaited<ReturnType<typeof open>>
   try {
     handle = await open(resolved, flags)

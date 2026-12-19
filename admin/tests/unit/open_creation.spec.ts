@@ -10,7 +10,7 @@ import { classifyToolCall } from '../../app/utils/duet/risk.js'
 import { permitsTool, parsePolicy } from '../../app/utils/duet/profiles.js'
 import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { mkdtemp, symlink, utimes, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, symlink, utimes, writeFile } from 'node:fs/promises'
 import { connect } from 'node:net'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -168,6 +168,15 @@ test('Kwant browser uses the local HTTP API and refuses VM mode', async () => {
   })
   assert.equal(fetched.length, 1)
   assert.equal(fetched[0].url, 'http://127.0.0.1:9/api/mcp/self')
+  await withApprovedHostCall(async () => {
+    const remote = await runHostTool(
+      'browser_open',
+      { url: 'https://example.com' },
+      { env: { KWANT_URL: 'http://example.com:9', KWNT_COMPUTER_MODE: 'local' } }
+    )
+    assert.match(remote.content, /this computer/)
+  })
+  assert.equal(fetched.length, 1)
   const body = fetched[0].body as { method: string; params: { name: string; arguments: { url: string } } }
   assert.equal(body.method, 'tools/call')
   assert.equal(body.params.name, 'browser_open')
@@ -380,6 +389,9 @@ test('host tool schemas fit in the default Duet prompt budget', async () => {
     const names = availableToolNames({ approvals: true, video: true })
     const total = estimateTokens(agentSystemPrompt(new Date(), { tools: names })) + estimateTokens(JSON.stringify(agentToolSchemas(names)))
     assert.ok(total < 14336)
+    const withoutEmulator = names.filter((name) => !name.startsWith('emulator_'))
+    const compact = estimateTokens(agentSystemPrompt(new Date(), { tools: withoutEmulator })) + estimateTokens(JSON.stringify(agentToolSchemas(withoutEmulator)))
+    assert.ok(compact < 6144)
   } finally {
     if (previous === undefined) delete process.env.FRAYMUS_IN_CONTAINER
     else process.env.FRAYMUS_IN_CONTAINER = previous
@@ -582,13 +594,25 @@ test('host shell keeps the runner display when the admin has none, and children 
     assert.equal(plan?.env?.DISPLAY, undefined)
   })
   const previous = process.env.FRAYMUS_HOST_TOKEN
+  const previousApp = process.env.APP_KEY
+  const previousDb = process.env.DB_PASSWORD
+  const previousPacks = process.env.CREATOR_PACKS_APP_KEY
   process.env.FRAYMUS_HOST_TOKEN = 'secret-token-value-xx'
+  process.env.APP_KEY = 'app-key-secret'
+  process.env.DB_PASSWORD = 'db-password-secret'
+  process.env.CREATOR_PACKS_APP_KEY = 'packs-key-secret'
   try {
-    const result = await defaultHostSpawn('/bin/sh', ['-c', 'printf %s "${FRAYMUS_HOST_TOKEN-}"'], {})
+    const result = await defaultHostSpawn('/bin/sh', ['-c', 'printf %s "${FRAYMUS_HOST_TOKEN-}${APP_KEY-}${DB_PASSWORD-}${CREATOR_PACKS_APP_KEY-}"'], {})
     assert.equal(result.stdout, '')
   } finally {
     if (previous === undefined) delete process.env.FRAYMUS_HOST_TOKEN
     else process.env.FRAYMUS_HOST_TOKEN = previous
+    if (previousApp === undefined) delete process.env.APP_KEY
+    else process.env.APP_KEY = previousApp
+    if (previousDb === undefined) delete process.env.DB_PASSWORD
+    else process.env.DB_PASSWORD = previousDb
+    if (previousPacks === undefined) delete process.env.CREATOR_PACKS_APP_KEY
+    else process.env.CREATOR_PACKS_APP_KEY = previousPacks
   }
 })
 
@@ -659,7 +683,48 @@ test('the host runner rejects a null request and stages media on the host', asyn
       media: { kind: 'image' },
     })
     assert.equal(linked.media, undefined)
+    const images = join(dir, 'generated_images')
+    await mkdir(images)
+    const concurrent = join(images, 'other.png')
+    const owned = await ask({
+      token,
+      command: '/bin/sh',
+      args: ['-c', `printf png-bytes > out.png; printf other-session > "${concurrent}"; printf '%s\\n' "${concurrent}"`],
+      env: { CODEX_HOME: dir },
+      media: { kind: 'image' },
+    })
+    assert.equal(Buffer.from(owned.media.data, 'base64').toString(), 'png-bytes')
+    const fifo = await ask({
+      token,
+      command: '/bin/sh',
+      args: ['-c', 'mkfifo out.png'],
+      media: { kind: 'image' },
+    })
+    assert.equal(fifo.media, undefined)
+    const background = await ask({
+      token,
+      command: '/bin/sh',
+      args: ['-c', 'sleep 30 >/dev/null 2>&1 & echo $!'],
+    })
+    const pid = Number(String(background.stdout).trim())
+    assert.ok(pid > 1)
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    assert.doesNotThrow(() => process.kill(pid, 0))
+    process.kill(pid, 'SIGKILL')
   } finally {
     runner.kill('SIGTERM')
   }
+})
+
+test('the host runner refuses to unlink a regular file', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'fraymus-runner-'))
+  const notes = join(dir, 'notes.txt')
+  await writeFile(notes, 'keep-me')
+  const runner = spawn(process.execPath, [join(import.meta.dirname, '../../../install/host-creation-runner.mjs'), notes], {
+    env: { ...process.env, FRAYMUS_HOST_TOKEN: 'test-token-0123456789' },
+    stdio: 'ignore',
+  })
+  const code = await new Promise<number | null>((resolve) => runner.on('exit', resolve))
+  assert.equal(code, 2)
+  assert.equal(await readFile(notes, 'utf8'), 'keep-me')
 })

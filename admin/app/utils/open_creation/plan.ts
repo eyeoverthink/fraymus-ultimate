@@ -429,6 +429,10 @@ function kwantBrowser(tool: HostTool, name: string, args: Record<string, unknown
     return blocked(tool, 'KWANT_URL must be an http URL on this computer')
   }
   if (url.protocol !== 'http:' && url.protocol !== 'https:') return blocked(tool, 'KWANT_URL must be http or https')
+  const host = url.hostname.replace(/^\[|\]$/g, '').toLowerCase()
+  if (host !== 'localhost' && host !== '127.0.0.1' && host !== '::1') {
+    return blocked(tool, 'KWANT_URL must be an http URL on this computer')
+  }
   return planBase(tool, {
     transport: 'http',
     computerMode: 'local',
