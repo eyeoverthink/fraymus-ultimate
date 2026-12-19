@@ -12,7 +12,7 @@ import {
   availableToolNames,
   buildAgentTools,
 } from '../../app/utils/agent_tools/registry.js'
-import { defaultHostToolNames } from '../../app/utils/open_creation/index.js'
+import { chatHostToolNames } from '../../app/utils/open_creation/index.js'
 
 test('schemas, handlers and names agree; media tools are added only when their service is configured', () => {
   assert.deepEqual(
@@ -29,9 +29,12 @@ test('schemas, handlers and names agree; media tools are added only when their s
   )
   assert.deepEqual(
     Object.keys(buildAgentTools({ docker: null })).sort(),
-    [...AGENT_TOOL_NAMES, ...defaultHostToolNames()].sort()
+    [...AGENT_TOOL_NAMES, ...chatHostToolNames()].sort()
   )
-  assert.deepEqual(availableToolNames({}), [...AGENT_TOOL_NAMES, ...defaultHostToolNames()])
+  assert.deepEqual(availableToolNames({}), [...AGENT_TOOL_NAMES, ...chatHostToolNames()])
+  assert.equal(chatHostToolNames().includes('execute_shell'), false)
+  assert.equal(chatHostToolNames().includes('computer_click'), false)
+  assert.equal(chatHostToolNames().includes('avatar_generate'), true)
   const all = {
     docker: null,
     image: { save: async () => ({ url: 'x' }) },
@@ -42,14 +45,14 @@ test('schemas, handlers and names agree; media tools are added only when their s
   } as any
   assert.deepEqual(availableToolNames(all), [
     ...AGENT_TOOL_NAMES,
-    ...defaultHostToolNames(),
+    ...chatHostToolNames(),
     'synthesize_audio',
     'analyze_image',
     'render_video',
   ])
   assert.deepEqual(
     Object.keys(buildAgentTools(all)).sort(),
-    [...AGENT_TOOL_NAMES, ...defaultHostToolNames(), 'synthesize_audio', 'analyze_image', 'render_video'].sort()
+    [...AGENT_TOOL_NAMES, ...chatHostToolNames(), 'synthesize_audio', 'analyze_image', 'render_video'].sort()
   )
   assert.deepEqual(
     agentToolSchemas(['web_search', 'generate_image']).map((s) => s.function.name),

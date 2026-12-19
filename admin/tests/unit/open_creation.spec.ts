@@ -48,6 +48,7 @@ test('the default creation path is the host, and sandbox is explicit', () => {
 test('default tools are the catalog host tools, not paid credit APIs or live video views', () => {
   const names = defaultHostToolNames({})
   assert.ok(names.includes('computer.click'))
+  assert.equal(names.includes('computer.permissionsStatus'), false)
   assert.ok(names.includes('browser.snapshot'))
   assert.ok(names.includes('browser.goto'))
   assert.ok(names.includes('emulator.tap'))
@@ -193,7 +194,9 @@ test('default image and video are host Grok and Codex turns, not credit APIs', a
     assert.equal(disallowed.includes('reference_to_video'), false)
     assert.equal(call.args.includes('--tools'), false)
   }
+  assert.match(spawned[0].args.at(-1) ?? '', /Use the image_gen tool/)
   assert.equal(JSON.parse(image.content).leavesOn, 'image_gen')
+  assert.equal(JSON.parse(image.content).status, 'no-asset')
   assert.equal(JSON.parse(edit.content).leavesOn, 'image_edit')
   assert.equal(JSON.parse(codex.content).leavesOn, 'image_generation')
   assert.equal(codex.content.includes('features.image_generation=false'), false)
@@ -276,13 +279,42 @@ test('registry offers the host path by default and the sandbox path only when as
   }
 })
 
+test('Orca CLI flags match the emulator and desktop commands', async () => {
+  await withApprovedHostCall(async () => {
+    const drag = planHostCall('computer.drag', { app: 'TextEdit', from_element: '1', to_element: '2' }, {})
+    assert.ok(drag?.args?.includes('--from-element-index'))
+    assert.ok(drag?.args?.includes('--to-element-index'))
+    const typed = planHostCall('computer.typeText', { app: 'TextEdit', text: '  indented\n', element_index: '4' }, {})
+    assert.deepEqual(typed?.args?.slice(-4), ['--text', '  indented\n', '--element-index', '4'])
+    const button = planHostCall('emulator.button', { button: 'home' }, {})
+    assert.ok(button?.args?.includes('--name'))
+    assert.equal(button?.args?.includes('--button'), false)
+    const install = planHostCall('emulator.install', { apk: '/tmp/app.apk' }, {})
+    assert.ok(install?.args?.includes('--path'))
+    assert.equal(install?.args?.includes('--apk'), false)
+    const permissions = planHostCall(
+      'emulator.permissions',
+      { action: 'grant', package: 'app.example', permission: 'android.permission.CAMERA' },
+      {}
+    )
+    assert.ok(permissions?.args?.includes('--op'))
+    assert.ok(permissions?.args?.includes('--package'))
+    assert.equal(permissions?.args?.includes('--action'), false)
+    const alias = planHostCall('computer_click', { app: 'TextEdit', element_index: '1' }, {})
+    assert.equal(alias?.rpc, 'computer.click')
+  })
+})
+
 test('Dot may create images and video; computer control stays a high-risk host action', () => {
   const dot = parsePolicy('dot', 'supervised')!
   assert.equal(permitsTool(dot, 'image_gen', {}), true)
   assert.equal(permitsTool(dot, 'image_to_video', {}), true)
   assert.equal(permitsTool(dot, 'avatarGeneration:generate', {}), true)
+  assert.equal(permitsTool(dot, 'avatar_generate', {}), true)
+  assert.equal(permitsTool(dot, 'computer_click', {}), false)
   assert.equal(permitsTool(dot, 'computer.click', {}), false)
   assert.equal(permitsTool(dot, 'execute_shell', {}), false)
+  assert.equal(classifyToolCall('computer_click', {}).level, 'high')
   assert.equal(classifyToolCall('computer.click', {}).level, 'high')
   assert.equal(classifyToolCall('execute_shell', {}).level, 'high')
   assert.equal(classifyToolCall('computer.capabilities', {}).level, 'low')

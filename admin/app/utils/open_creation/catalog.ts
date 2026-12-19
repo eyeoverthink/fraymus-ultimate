@@ -24,13 +24,13 @@ export type HostTool = {
   summary: string
 }
 
-const computer = (name: string, grant: boolean, summary: string): HostTool => ({
+const computer = (name: string, grant: boolean, summary: string, isDefault = true): HostTool => ({
   name,
   kind: 'computer',
   source: 'orca',
   grant,
   paid: false,
-  default: true,
+  default: isDefault,
   summary,
 })
 
@@ -58,7 +58,12 @@ export const HOST_TOOLS: readonly HostTool[] = [
   computer('computer.capabilities', false, 'Orca computer.capabilities: what this computer can do'),
   computer('computer.listApps', false, 'Orca computer.listApps: apps the provider can see'),
   computer('computer.permissions', true, 'Orca computer.permissions: macOS permission setup'),
-  computer('computer.permissionsStatus', false, 'Orca computer.permissionsStatus: macOS permission state (RPC only)'),
+  computer(
+    'computer.permissionsStatus',
+    false,
+    'Orca computer.permissionsStatus: macOS permission state. RPC only, so it is not a default callable tool.',
+    false
+  ),
   computer('computer.launchApp', true, 'Orca computer.launchApp: start an app on this computer'),
   computer('computer.listWindows', false, 'Orca computer.listWindows: windows of one app'),
   computer('computer.getAppState', false, 'Orca computer.getAppState: accessibility tree and screenshot'),
@@ -235,8 +240,28 @@ function paid(name: string, kind: HostKind, summary: string): HostTool {
   return { name, kind, source: 'kwant', grant: true, paid: true, default: false, summary }
 }
 
+/** OpenAI-compatible function names: letters, digits, underscores, and hyphens. */
+export function publishedToolName(name: string): string {
+  if (name === 'avatarGeneration:generate') return 'avatar_generate'
+  if (name.startsWith('browser.')) return `orca_${name.replaceAll('.', '_')}`
+  return name.replaceAll('.', '_').replaceAll(':', '_')
+}
+
+export function canonicalToolName(name: string): string {
+  const found = HOST_TOOLS.find((tool) => tool.name === name || publishedToolName(tool.name) === name)
+  return found?.name ?? name
+}
+
 export function hostTool(name: string): HostTool | undefined {
-  return HOST_TOOLS.find((tool) => tool.name === name)
+  const canonical = canonicalToolName(name)
+  return HOST_TOOLS.find((tool) => tool.name === canonical)
+}
+
+/** Names sent to a model. Plain chats omit tools that need Duet approval. */
+export function chatHostToolNames(env: NodeJS.ProcessEnv = process.env, approvals = false): string[] {
+  return defaultHostTools(env)
+    .filter((tool) => approvals || !tool.grant)
+    .map((tool) => publishedToolName(tool.name))
 }
 
 export function defaultHostTools(env: NodeJS.ProcessEnv = process.env): HostTool[] {

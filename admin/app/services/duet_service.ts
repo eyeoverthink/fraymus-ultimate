@@ -180,6 +180,7 @@ export class DuetService {
         )
       )
     }
+    deps.approvals = true
     const names = availableToolNames(deps).filter(
       (name) => allowed(name) && (allowWeb || (name !== 'web_search' && name !== 'browse_url'))
     )

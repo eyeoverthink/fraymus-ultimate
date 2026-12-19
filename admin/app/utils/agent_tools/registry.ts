@@ -20,8 +20,8 @@ import { runShell } from './run_shell.js'
 import { describeSandbox, workspaceGuide } from './sandbox_env.js'
 import { hardwareBridge, type BridgeDeps } from './hardware_bridge.js'
 import {
+  chatHostToolNames,
   creationPath,
-  defaultHostToolNames,
   hostCreationHandlers,
   hostPromptLines,
   hostToolSchemas,
@@ -290,19 +290,21 @@ export type AgentToolDeps = {
   /** Stage 4: present only when the setting / env turns the tool on. */
   shell?: { image?: string; receiptsDir?: string }
   hardware?: BridgeDeps
+  /** Duet's approval gate is present. Plain chats leave this off and do not see grant-required tools. */
+  approvals?: boolean
 }
 
 /** The tool names a chat gets with these dependencies. */
 export function availableToolNames(
   deps: Pick<
     AgentToolDeps,
-    'image' | 'speech' | 'vision' | 'video' | 'motion' | 'shell' | 'hardware'
+    'image' | 'speech' | 'vision' | 'video' | 'motion' | 'shell' | 'hardware' | 'approvals'
   >
 ): string[] {
   const host = creationPath() === 'host'
   return [
     ...AGENT_TOOL_NAMES,
-    ...(host ? defaultHostToolNames() : []),
+    ...(host ? chatHostToolNames(process.env, Boolean(deps.approvals)) : []),
     ...(!host && deps.image ? (['generate_image'] as const) : []),
     ...(deps.speech ? (['synthesize_audio'] as const) : []),
     ...(deps.vision ? (['analyze_image'] as const) : []),
@@ -338,7 +340,7 @@ export function buildAgentTools(deps: AgentToolDeps): Record<string, ToolHandler
         signal: ctx.signal,
       }),
   }
-  if (creationPath() === 'host') Object.assign(tools, hostCreationHandlers())
+  if (creationPath() === 'host') Object.assign(tools, hostCreationHandlers(process.env, Boolean(deps.approvals)))
   else if (deps.image) {
     const image = deps.image
     tools.generate_image = (args, ctx) => generateImage(args, { ...image, signal: ctx.signal })
@@ -425,8 +427,11 @@ export function agentSystemPrompt(now: Date = new Date(), opts: PromptOptions = 
     'hardware_bridge(action, ...): MQTT and serial. Call action "detect" first; report exactly what it finds, including "nothing present".'
   if (creationPath() === 'host') Object.assign(lines, hostPromptLines())
   const mcpTools = opts.mcpTools ?? []
-  const notYet = ['clicking or filling in web pages']
-  if (!tools.includes('run_shell')) notYet.push('a shell')
+  const canClick = tools.some((name) =>
+    ['browser_act', 'computer_click', 'orca_browser_click', 'browser.click', 'computer.click'].includes(name)
+  )
+  const notYet = canClick ? [] : ['clicking or filling in web pages']
+  if (!tools.includes('run_shell') && !tools.includes('execute_shell')) notYet.push('a shell')
   if (!mcpTools.length) notYet.push('MCP tools')
   if (!tools.includes('hardware_bridge')) notYet.push('controlling hardware')
   const have = [

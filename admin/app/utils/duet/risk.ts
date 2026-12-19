@@ -7,6 +7,7 @@
  * this machine other than the read-only web tools (and those are only offered when Duet's web setting is on).
  */
 import { sandboxLimits, workspaceActive } from '../agent_tools/sandbox_env.js'
+import { canonicalToolName } from '../open_creation/catalog.js'
 
 export type Risk = { level: 'low' | 'high'; reason: string }
 
@@ -18,6 +19,7 @@ export function classifyToolCall(
   args: Record<string, unknown>,
   opts: { mcpReadOnly?: Record<string, string[]> } = {}
 ): Risk {
+  name = canonicalToolName(name)
   if (name === 'run_shell') return { level: 'high', reason: 'runs a shell command' }
   if (name === 'execute_shell') return { level: 'high', reason: 'runs a command on this computer' }
   if (name === 'generate_video' || name === 'image_to_video' || name === 'reference_to_video')

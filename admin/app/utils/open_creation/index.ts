@@ -3,21 +3,41 @@
  * The Docker sandbox tools stay registered only when FRAYMUS_CREATION_PATH=sandbox.
  */
 import type { ToolHandler } from '../agent_tools/agent_loop.js'
-import { defaultHostToolNames, defaultHostTools, HOST_TOOLS } from './catalog.js'
+import {
+  canonicalToolName,
+  defaultHostToolNames,
+  defaultHostTools,
+  HOST_TOOLS,
+  publishedToolName,
+} from './catalog.js'
 import { runHostTool } from './dispatch.js'
 import { creationPath } from './path.js'
 
 export { creationPath } from './path.js'
-export { defaultHostToolNames, HOST_MEDIA_NAMES, HOST_TOOLS, NOT_VIDEO_GENERATION } from './catalog.js'
+export {
+  canonicalToolName,
+  chatHostToolNames,
+  defaultHostToolNames,
+  HOST_MEDIA_NAMES,
+  HOST_TOOLS,
+  NOT_VIDEO_GENERATION,
+  publishedToolName,
+} from './catalog.js'
 export { hostMutationGranted, withApprovedHostCall } from './grant.js'
 export { avatarGenerationPrompt, planHostCall, grokDisallowedTools } from './plan.js'
 export { runHostPlan, runHostTool, setHostRuntime } from './dispatch.js'
 
-export function hostCreationHandlers(env: NodeJS.ProcessEnv = process.env): Record<string, ToolHandler> {
+export function hostCreationHandlers(
+  env: NodeJS.ProcessEnv = process.env,
+  approvals = false
+): Record<string, ToolHandler> {
   const handlers: Record<string, ToolHandler> = {}
   if (creationPath(env) !== 'host') return handlers
   for (const tool of defaultHostTools(env)) {
-    handlers[tool.name] = (args, ctx) => runHostTool(tool.name, args, { env, signal: ctx.signal })
+    if (tool.grant && !approvals) continue
+    const run = (args: Record<string, unknown>, ctx: { signal?: AbortSignal }) =>
+      runHostTool(tool.name, args, { env, signal: ctx.signal })
+    handlers[publishedToolName(tool.name)] = run
   }
   return handlers
 }
@@ -27,7 +47,7 @@ export function hostToolSchemas(env: NodeJS.ProcessEnv = process.env) {
   return defaultHostTools(env).map((tool) => ({
     type: 'function' as const,
     function: {
-      name: tool.name,
+      name: publishedToolName(tool.name),
       description: `${tool.summary} Runs on this computer (KWNT_COMPUTER_MODE=local), not in Docker.`,
       parameters: {
         type: 'object',
@@ -43,13 +63,31 @@ export function hostPromptLines(env: NodeJS.ProcessEnv = process.env): Record<st
   const lines: Record<string, string> = {}
   for (const name of defaultHostToolNames(env)) {
     const tool = HOST_TOOLS.find((item) => item.name === name)
-    if (tool) lines[name] = `${name}(...): ${tool.summary}`
+    if (tool) {
+      const published = publishedToolName(name)
+      lines[published] = `${published}(...): ${tool.summary}`
+    }
   }
   return lines
 }
 
 function propertiesFor(name: string): Record<string, unknown> {
+  name = canonicalToolName(name)
   const s = (description: string) => ({ type: 'string', description })
+  if (name === 'computer.drag') {
+    return {
+      app: s('App name, bundle id, or pid:N'),
+      from_element: s('Source element index'),
+      to_element: s('Destination element index'),
+      from_x: s('Source x'),
+      from_y: s('Source y'),
+      to_x: s('Destination x'),
+      to_y: s('Destination y'),
+    }
+  }
+  if (name === 'computer.wait') {
+    return { app: s('App name, bundle id, or pid:N'), text: s('Text to wait for'), enabled: s('Enabled control name'), window_title: s('Window title') }
+  }
   if (name.startsWith('computer.') && name !== 'computer.capabilities' && name !== 'computer.listApps' && name !== 'computer.permissions' && name !== 'computer.permissionsStatus') {
     return { app: s('App name, bundle id, or pid:N'), element_index: s('Element index from a fresh tree'), x: s('Window x'), y: s('Window y'), text: s('Text to type or paste'), key: s('Key or chord'), action: s('Secondary action name'), direction: s('up, down, left or right'), value: s('Value to set') }
   }
@@ -57,6 +95,11 @@ function propertiesFor(name: string): Record<string, unknown> {
   if (name === 'browser.click') return { element: s('Element ref'), selector: s('CSS or XPath') }
   if (name === 'browser.type') return { input: s('Text to type') }
   if (name === 'browser.eval') return { expression: s('JavaScript expression') }
+  if (name === 'emulator.permissions') {
+    return { action: s('grant, revoke or reset'), package: s('Android package, required for grant and revoke'), permission: s('Android permission, required for grant and revoke'), device: s('Device id') }
+  }
+  if (name === 'emulator.install') return { apk: s('APK path, sent to Orca as --path'), path: s('APK path'), device: s('Device id') }
+  if (name === 'emulator.button') return { button: s('Hardware button name, sent to Orca as --name'), device: s('Device id') }
   if (name.startsWith('emulator.')) return { x: s('Normalized x, 0 to 1'), y: s('Normalized y, 0 to 1'), text: s('Text'), device: s('Device id'), button: s('Hardware button'), command: s('Helper subcommand'), package: s('Android package'), apk: s('APK path'), points: s('Gesture points as JSON'), orientation: s('Orientation'), action: s('grant, revoke or reset') }
   if (name === 'browser_open') return { url: s('Page to open in host Chrome') }
   if (name === 'browser_act') return { action: s('click, click_text, hover, type, key or scroll'), ref: { type: 'integer' }, text: s('Label or text to type'), key: s('Key'), delta_y: { type: 'number' } }
@@ -71,6 +114,7 @@ function propertiesFor(name: string): Record<string, unknown> {
 }
 
 function requiredFor(name: string): string[] {
+  name = canonicalToolName(name)
   if (name === 'browser.goto' || name === 'browser_open') return ['url']
   if (name === 'browser.type') return ['input']
   if (name === 'browser.eval') return ['expression']

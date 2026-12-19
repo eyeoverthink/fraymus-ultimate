@@ -48,6 +48,12 @@ function str(args: Record<string, unknown>, key: string): string {
   return typeof value === 'string' ? value.trim() : ''
 }
 
+/** Typed text, prompts, and shell commands stay as the caller wrote them. */
+function literal(args: Record<string, unknown>, key: string): string {
+  const value = args[key]
+  return typeof value === 'string' ? value : ''
+}
+
 function need(value: string, label: string): string | null {
   return value ? null : `${label} is required`
 }
@@ -73,6 +79,10 @@ function orca(tool: HostTool, args: string[], rpc: string): HostPlan {
   return planBase(tool, { command: 'orca', args, rpc })
 }
 
+function mediaInstruction(leavesOn: string, prompt: string): string {
+  return `Use the ${leavesOn} tool for this request. Do not run shell commands or edit files.\n${prompt}`
+}
+
 function grokMedia(tool: HostTool, leavesOn: string, prompt: string): HostPlan {
   if (!prompt) return blocked(tool, 'prompt is required')
   return planBase(tool, {
@@ -89,7 +99,7 @@ function grokMedia(tool: HostTool, leavesOn: string, prompt: string): HostPlan {
       '--output-format',
       'streaming-json',
       '-p',
-      prompt,
+      mediaInstruction(leavesOn, prompt),
     ],
   })
 }
@@ -113,7 +123,7 @@ function codexImage(tool: HostTool, prompt: string): HostPlan {
       '--sandbox',
       'workspace-write',
       '--json',
-      prompt,
+      mediaInstruction('image_generation', prompt),
     ],
   })
 }
@@ -139,6 +149,7 @@ export function planHostCall(
   args: Record<string, unknown>,
   env: NodeJS.ProcessEnv = process.env
 ): HostPlan | null {
+  name = hostTool(name)?.name ?? name
   const tool = hostTool(name)
   if (!tool) return null
   if (tool.paid) {
@@ -156,7 +167,7 @@ export function planHostCall(
     return blocked(tool, 'approval required; nothing was sent')
   }
 
-  const prompt = str(args, 'prompt')
+  const prompt = literal(args, 'prompt')
   switch (name) {
     case 'computer.capabilities':
       return orca(tool, ['computer', 'capabilities'], 'computer.capabilities')
@@ -202,7 +213,9 @@ export function planHostCall(
         const from = str(args, 'from_element')
         const to = str(args, 'to_element')
         const coords = ['from_x', 'from_y', 'to_x', 'to_y'].map((key) => str(args, key))
-        if (from && to) return { ...base, args: [...(base.args ?? []), '--from-element', from, '--to-element', to] }
+        if (from && to) {
+          return { ...base, args: [...(base.args ?? []), '--from-element-index', from, '--to-element-index', to] }
+        }
         if (coords.every(Boolean)) {
           return {
             ...base,
@@ -230,10 +243,13 @@ export function planHostCall(
     }
     case 'computer.typeText':
     case 'computer.pasteText': {
-      const text = str(args, 'text')
+      const text = typeof args.text === 'string' ? args.text : ''
       if (!text) return blocked(tool, '--text is required')
       const sub = name === 'computer.typeText' ? 'type-text' : 'paste-text'
-      return appRequired(tool, args, [sub, '--text', text], name)
+      const element = str(args, 'element_index') || str(args, 'elementIndex')
+      const flags = [sub, '--text', text]
+      if (name === 'computer.typeText' && element) flags.push('--element-index', element)
+      return appRequired(tool, args, flags, name)
     }
     case 'computer.pressKey':
     case 'computer.hotkey': {
@@ -260,7 +276,7 @@ export function planHostCall(
       return orca(tool, ['click', ...(element ? ['--element', element] : ['--selector', selector])], 'browser.click')
     }
     case 'browser.type': {
-      const input = str(args, 'input') || str(args, 'text')
+      const input = literal(args, 'input') || literal(args, 'text')
       if (!input) return blocked(tool, '--input is required')
       return orca(tool, ['type', '--input', input], 'browser.type')
     }
@@ -290,7 +306,7 @@ export function planHostCall(
       return orca(tool, ['emulator', 'tap', '--x', x, '--y', y, ...optionalDevice(args)], 'emulator.tap')
     }
     case 'emulator.type': {
-      const text = str(args, 'text')
+      const text = literal(args, 'text')
       if (!text) return blocked(tool, 'text is required')
       return orca(tool, ['emulator', 'type', '--text', text, ...optionalDevice(args)], 'emulator.type')
     }
@@ -302,7 +318,7 @@ export function planHostCall(
     case 'emulator.button': {
       const button = str(args, 'button')
       if (!button) return blocked(tool, 'button is required')
-      return orca(tool, ['emulator', 'button', '--button', button, ...optionalDevice(args)], 'emulator.button')
+      return orca(tool, ['emulator', 'button', '--name', button, ...optionalDevice(args)], 'emulator.button')
     }
     case 'emulator.rotate': {
       const orientation = str(args, 'orientation')
@@ -317,7 +333,7 @@ export function planHostCall(
     case 'emulator.install': {
       const apk = str(args, 'apk') || str(args, 'path')
       if (!apk) return blocked(tool, 'an APK path is required')
-      return orca(tool, ['emulator', 'install', '--apk', apk, ...optionalDevice(args)], 'emulator.install')
+      return orca(tool, ['emulator', 'install', '--path', apk, ...optionalDevice(args)], 'emulator.install')
     }
     case 'emulator.launch': {
       const pkg = str(args, 'package')
@@ -325,9 +341,19 @@ export function planHostCall(
       return orca(tool, ['emulator', 'launch', '--package', pkg, ...optionalDevice(args)], 'emulator.launch')
     }
     case 'emulator.permissions': {
-      const action = str(args, 'action')
-      if (!['grant', 'revoke', 'reset'].includes(action)) return blocked(tool, 'action must be grant, revoke or reset')
-      return orca(tool, ['emulator', 'permissions', '--action', action, ...optionalDevice(args)], 'emulator.permissions')
+      const op = str(args, 'action') || str(args, 'op')
+      if (!['grant', 'revoke', 'reset'].includes(op)) return blocked(tool, 'action must be grant, revoke or reset')
+      if (op === 'reset') {
+        return orca(tool, ['emulator', 'permissions', '--op', 'reset', ...optionalDevice(args)], 'emulator.permissions')
+      }
+      const pkg = str(args, 'package')
+      const permission = str(args, 'permission')
+      if (!pkg || !permission) return blocked(tool, '--package and --permission are required')
+      return orca(
+        tool,
+        ['emulator', 'permissions', '--op', op, '--package', pkg, '--permission', permission, ...optionalDevice(args)],
+        'emulator.permissions'
+      )
     }
 
     case 'browser_open':
@@ -402,7 +428,7 @@ function kwantBrowser(tool: HostTool, name: string, args: Record<string, unknown
 }
 
 function kwantShell(tool: HostTool, args: Record<string, unknown>, env: NodeJS.ProcessEnv): HostPlan {
-  const command = str(args, 'command')
+  const command = literal(args, 'command')
   if (!command) return blocked(tool, 'command is required')
   const cwd = str(args, 'cwd') || (env.FRAYMUS_HOST_WORKSPACE ?? '').trim() || undefined
   return planBase(tool, {
