@@ -332,6 +332,8 @@ test('gateway is opt-in, maps ordered tool results to matching IDs and refuses o
 
 test('disabled queue stays idle, forbidden calls never run, replies keep playable artifacts', async () => {
   const t = await tmp()
+  const previousPath = process.env.FRAYMUS_CREATION_PATH
+  process.env.FRAYMUS_CREATION_PATH = 'sandbox'
   try {
     const settings = { 'duet.enabled': false }
     let shells = 0
@@ -385,6 +387,8 @@ test('disabled queue stays idle, forbidden calls never run, replies keep playabl
     assert.equal(messages.find((m) => m.artifact)?.artifact?.url, url)
     assert.deepEqual(await t.store.approvals(), {})
   } finally {
+    if (previousPath === undefined) delete process.env.FRAYMUS_CREATION_PATH
+    else process.env.FRAYMUS_CREATION_PATH = previousPath
     await t.done()
   }
 })

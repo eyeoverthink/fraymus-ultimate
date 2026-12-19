@@ -304,13 +304,15 @@ export function availableToolNames(
   >
 ): string[] {
   const host = creationPath() === 'host'
+  const hostNames = host ? chatHostToolNames(process.env, Boolean(deps.approvals)) : []
+  const hostCanDraw = hostNames.includes('generate_image')
   return [
     ...AGENT_TOOL_NAMES,
-    ...(host ? chatHostToolNames(process.env, Boolean(deps.approvals)) : []),
+    ...hostNames,
     ...(!host && deps.image ? (['generate_image'] as const) : []),
     ...(deps.speech ? (['synthesize_audio'] as const) : []),
     ...(deps.vision ? (['analyze_image'] as const) : []),
-    ...(deps.video ? (['render_video'] as const) : []),
+    ...(deps.video && (!host || hostCanDraw) ? (['render_video'] as const) : []),
     ...(!host && deps.motion ? (['generate_video'] as const) : []),
     ...(deps.shell ? (['run_shell'] as const) : []),
     ...(deps.hardware ? (['hardware_bridge'] as const) : []),
@@ -361,7 +363,9 @@ export function buildAgentTools(deps: AgentToolDeps): Record<string, ToolHandler
     const vision = deps.vision
     tools.analyze_image = (args, ctx) => analyzeImage(args, { ...vision, signal: ctx.signal })
   }
-  if (deps.video) tools.render_video = (args, ctx) => renderVideo(args, ctx.signal)
+  if (deps.video && (creationPath() !== 'host' || Boolean(tools.generate_image))) {
+    tools.render_video = (args, ctx) => renderVideo(args, ctx.signal)
+  }
   const motion = deps.motion
   if (motion && creationPath() !== 'host') tools.generate_video = (args, ctx) => generateVideo(args, motion, ctx.signal)
   if (deps.shell) {

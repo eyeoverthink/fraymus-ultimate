@@ -11,14 +11,41 @@ import { homedir, tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import type { ToolArtifact, ToolResult } from '../agent_tools/agent_loop.js'
 import { mediaAsset, mediaDir, saveMedia, type MediaExt } from '../agent_media.js'
+
+const CHILD_SECRET_KEYS = ['FRAYMUS_HOST_TOKEN', 'FRAYMUS_MIRROR_ADMIN_TOKEN']
+
+function childEnv(extra?: Record<string, string>): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...process.env, ...extra }
+  for (const key of CHILD_SECRET_KEYS) delete env[key]
+  return env
+}
 import { hostSpawnMode } from './path.js'
 import { planHostCall, type HostPlan } from './plan.js'
+
+export type HostMediaStage = {
+  kind: 'image' | 'video'
+  sourceBase64?: string
+  prompt?: string
+}
+
+export type HostSpawnResult = {
+  code: number | null
+  stdout: string
+  stderr: string
+  media?: { ext: MediaExt; data: string }
+}
 
 export type HostSpawn = (
   command: string,
   args: string[],
-  opts: { cwd?: string; env?: Record<string, string>; signal?: AbortSignal; stdin?: string }
-) => Promise<{ code: number | null; stdout: string; stderr: string }>
+  opts: {
+    cwd?: string
+    env?: Record<string, string>
+    signal?: AbortSignal
+    stdin?: string
+    media?: HostMediaStage
+  }
+) => Promise<HostSpawnResult>
 
 export type HostFetch = (url: string, body: unknown, signal?: AbortSignal) => Promise<{ status: number; text: string }>
 
@@ -58,7 +85,7 @@ export function defaultHostSpawn(
   command: string,
   args: string[],
   opts: { cwd?: string; env?: Record<string, string>; signal?: AbortSignal; stdin?: string }
-): Promise<{ code: number | null; stdout: string; stderr: string }> {
+): Promise<HostSpawnResult> {
   if (opts.signal?.aborted) return Promise.reject(abortError())
   if (command === 'docker' || args[0] === 'docker') {
     return Promise.reject(new Error('creation does not run in Docker'))
@@ -66,7 +93,7 @@ export function defaultHostSpawn(
   return new Promise((resolvePromise, reject) => {
     const child = spawn(command, args, {
       cwd: opts.cwd,
-      env: { ...process.env, ...opts.env },
+      env: childEnv(opts.env),
       shell: false,
       detached: true,
       stdio: [opts.stdin ? 'pipe' : 'ignore', 'pipe', 'pipe'],
@@ -149,11 +176,18 @@ function spawnOnHostSocket(
   env: NodeJS.ProcessEnv,
   command: string,
   args: string[],
-  opts: { cwd?: string; env?: Record<string, string>; signal?: AbortSignal; stdin?: string }
-): Promise<{ code: number | null; stdout: string; stderr: string }> {
+  opts: {
+    cwd?: string
+    env?: Record<string, string>
+    signal?: AbortSignal
+    stdin?: string
+    media?: HostMediaStage
+  }
+): Promise<HostSpawnResult> {
   if (opts.signal?.aborted) return Promise.reject(abortError())
   return new Promise((resolvePromise, reject) => {
     const socket = connect(socketPath)
+    socket.setEncoding('utf8')
     let buf = ''
     let settled = false
     const timer = setTimeout(() => {
@@ -181,21 +215,34 @@ function spawnOnHostSocket(
           cwd: opts.cwd,
           env: opts.env ?? {},
           stdin: opts.stdin,
+          media: opts.media,
         })}\n`
       )
     })
     socket.on('data', (chunk) => {
-      buf += chunk.toString('utf8')
+      buf += chunk
     })
     socket.on('error', (error) => finish(() => reject(error)))
     socket.on('end', () => {
       try {
-        const parsed = JSON.parse(buf) as { code?: number | null; stdout?: string; stderr?: string }
+        const parsed = JSON.parse(buf) as {
+          code?: number | null
+          stdout?: string
+          stderr?: string
+          media?: { ext?: string; data?: string }
+        }
+        const ext = parsed.media?.ext
+        const data = parsed.media?.data
+        const media =
+          data && (ext === 'png' || ext === 'jpg' || ext === 'webp' || ext === 'mp4')
+            ? { ext: ext as MediaExt, data }
+            : undefined
         finish(() =>
           resolvePromise({
             code: parsed.code ?? null,
             stdout: String(parsed.stdout ?? ''),
             stderr: String(parsed.stderr ?? ''),
+            ...(media ? { media } : {}),
           })
         )
       } catch (error) {
@@ -223,13 +270,21 @@ export async function defaultHostFetch(
   body: unknown,
   signal?: AbortSignal
 ): Promise<{ status: number; text: string }> {
-  const response = await fetch(url, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(body),
-    signal,
-  })
-  return { status: response.status, text: await response.text() }
+  const timeout = AbortSignal.timeout(timeoutMs(undefined))
+  const combined = signal ? AbortSignal.any([signal, timeout]) : timeout
+  try {
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: combined,
+    })
+    return { status: response.status, text: await response.text() }
+  } catch (error) {
+    if (signal?.aborted) throw abortError()
+    if (timeout.aborted) throw new Error('Kwant request timed out')
+    throw error
+  }
 }
 
 const MEDIA_EXT: Record<string, { ext: MediaExt; kind: 'image' | 'video' }> = {
@@ -241,8 +296,19 @@ const MEDIA_EXT: Record<string, { ext: MediaExt; kind: 'image' | 'video' }> = {
 }
 
 const MEDIA_PATH = /(?:^|["'(\s])((?:\/|[A-Za-z]:[\\/])[^\s"'`)<>]+?\.(?:png|jpe?g|webp|mp4))/gi
+const MEDIA_FILE = /\.(?:png|jpe?g|webp|mp4)$/i
+
+function absoluteMediaPath(value: string): string | null {
+  const trimmed = value.trim()
+  if (!trimmed || trimmed.includes('\n') || trimmed.includes('\0')) return null
+  if (!(trimmed.startsWith('/') || /^[A-Za-z]:[\\/]/.test(trimmed))) return null
+  if (!MEDIA_FILE.test(trimmed)) return null
+  return trimmed
+}
 
 function pathsInString(value: string): string[] {
+  const whole = absoluteMediaPath(value)
+  if (whole) return [whole]
   return [...value.matchAll(MEDIA_PATH)].map((match) => match[1])
 }
 
@@ -277,14 +343,19 @@ function wantedKind(kind: HostPlan['kind']): 'image' | 'video' | null {
   return null
 }
 
-async function readInsideRoots(file: string, roots: string[]): Promise<{ bytes: Buffer; spec: { ext: MediaExt; kind: 'image' | 'video' } } | null> {
+async function readInsideRoots(
+  file: string,
+  roots: string[],
+  startedAt: number
+): Promise<{ bytes: Buffer; spec: { ext: MediaExt; kind: 'image' | 'video' } } | null> {
   const spec = MEDIA_EXT[file.split('.').pop()?.toLowerCase() ?? '']
   if (!spec || !isAbsolute(file)) return null
   const resolved = resolve(file)
-  if (resolved.endsWith(`${sep}source.png`)) return null
+  if (resolved.endsWith(`${sep}source.png`) || resolved.endsWith(`${sep}prompt.txt`)) return null
   try {
     const link = await lstat(resolved)
     if (link.isSymbolicLink() || !link.isFile()) return null
+    if (link.mtimeMs + 1000 < startedAt) return null
   } catch {
     return null
   }
@@ -313,6 +384,7 @@ async function readInsideRoots(file: string, roots: string[]): Promise<{ bytes: 
   try {
     const info = await handle.stat()
     if (!info.isFile() || info.size === 0 || info.size > 40_000_000) return null
+    if (info.mtimeMs + 1000 < startedAt) return null
     return { bytes: Buffer.from(await handle.readFile()), spec }
   } finally {
     await handle.close()
@@ -321,7 +393,7 @@ async function readInsideRoots(file: string, roots: string[]): Promise<{ bytes: 
 
 async function publishSpawnedMedia(
   text: string,
-  opts: { cwd?: string; kind: HostPlan['kind']; env?: NodeJS.ProcessEnv }
+  opts: { cwd?: string; kind: HostPlan['kind']; env?: NodeJS.ProcessEnv; startedAt: number }
 ): Promise<{ url: string; kind: 'image' | 'video' } | null> {
   const want = wantedKind(opts.kind)
   if (!want) return null
@@ -335,12 +407,12 @@ async function publishSpawnedMedia(
     seen.add(file)
     candidates.push(file)
   }
-  for (const file of mediaRefsFromText(text)) add(file)
   if (opts.cwd) {
     for (const name of await readdir(opts.cwd).catch(() => [] as string[])) add(join(opts.cwd, name))
   }
+  for (const file of mediaRefsFromText(text)) add(file)
   for (const file of candidates) {
-    const read = await readInsideRoots(file, roots)
+    const read = await readInsideRoots(file, roots, opts.startedAt)
     if (!read || read.spec.kind !== want) continue
     const saved = await saveMedia(new Uint8Array(read.bytes), read.spec.ext)
     return { url: saved.url, kind: read.spec.kind }
@@ -348,7 +420,18 @@ async function publishSpawnedMedia(
   return null
 }
 
-async function prepareCall(plan: HostPlan, outputDir?: string): Promise<{
+async function publishReturnedMedia(
+  media: HostSpawnResult['media']
+): Promise<{ url: string; kind: 'image' | 'video' } | null> {
+  if (!media?.data) return null
+  const bytes = Buffer.from(media.data, 'base64')
+  if (!bytes.length || bytes.length > 40_000_000) return null
+  const saved = await saveMedia(new Uint8Array(bytes), media.ext)
+  const kind = media.ext === 'mp4' ? 'video' : 'image'
+  return { url: saved.url, kind }
+}
+
+async function prepareCall(plan: HostPlan, outputDir?: string, writePrompt = true): Promise<{
   args: string[]
   cwd?: string
   stdin?: string
@@ -358,7 +441,7 @@ async function prepareCall(plan: HostPlan, outputDir?: string): Promise<{
   const cwd = outputDir ?? plan.cwd
   let stdin: string | undefined
   if (prompt && plan.command === 'codex') stdin = prompt
-  if (prompt && plan.command === 'grok' && args.includes('--prompt-file') && cwd) {
+  if (writePrompt && prompt && plan.command === 'grok' && args.includes('--prompt-file') && cwd) {
     await writeFile(join(cwd, 'prompt.txt'), prompt, 'utf8')
   }
   const rewritten = cwd
@@ -371,7 +454,7 @@ async function prepareCall(plan: HostPlan, outputDir?: string): Promise<{
   return { args: rewritten, cwd, stdin }
 }
 
-async function materializeSource(ref: string, dir: string, uploads?: string[]): Promise<void> {
+async function sourceBytes(ref: string, uploads?: string[]): Promise<Buffer> {
   const upload = /^upload:(\d+)$/i.exec(ref.trim())
   let bytes: Buffer | null = null
   if (upload) {
@@ -384,17 +467,29 @@ async function materializeSource(ref: string, dir: string, uploads?: string[]): 
     bytes = await readFile(join(mediaDir(), name))
   }
   if (!bytes?.length) throw new Error('the source image is empty')
-  await writeFile(join(dir, 'source.png'), bytes, { flag: 'wx' })
+  return bytes
+}
+
+async function materializeSource(ref: string, dir: string, uploads?: string[]): Promise<void> {
+  await writeFile(join(dir, 'source.png'), await sourceBytes(ref, uploads), { flag: 'wx' })
 }
 
 function refuse(summary: string, message: string): ToolResult {
   return { ok: false, summary, content: JSON.stringify({ status: 'refused', message, confinement: 'host' }) }
 }
 
-function rpcFailure(parsed: unknown): string | null {
-  if (!parsed || typeof parsed !== 'object') return null
-  const body = parsed as { error?: { message?: string }; result?: { isError?: boolean; content?: unknown } }
+function rpcFailure(parsed: unknown, requestId: unknown): string | null {
+  if (!parsed || typeof parsed !== 'object') return 'Kwant did not return JSON-RPC'
+  const body = parsed as {
+    jsonrpc?: unknown
+    id?: unknown
+    error?: { message?: string }
+    result?: { isError?: boolean; content?: unknown }
+  }
+  if (body.jsonrpc !== '2.0') return 'Kwant did not return JSON-RPC 2.0'
+  if (body.id !== requestId) return 'Kwant returned a mismatched JSON-RPC id'
   if (body.error) return body.error.message || 'Kwant returned a JSON-RPC error'
+  if (!('result' in body) || body.result === undefined) return 'Kwant returned no JSON-RPC result'
   if (body.result?.isError) return textFromContent(body.result.content) || 'Kwant reported a tool error'
   return null
 }
@@ -459,14 +554,25 @@ export async function runHostPlan(plan: HostPlan, runtime: HostRuntime = {}): Pr
   }
   if (plan.transport === 'http' && plan.http) {
     const fetchImpl = runtime.fetch ?? defaultHostFetch
-    const response = await fetchImpl(plan.http.url, plan.http.body, runtime.signal)
+    let response: { status: number; text: string }
+    try {
+      response = await fetchImpl(plan.http.url, plan.http.body, runtime.signal)
+    } catch (error) {
+      if ((error instanceof Error && error.name === 'AbortError') || runtime.signal?.aborted) {
+        return { ok: false, summary: 'cancelled', content: JSON.stringify({ status: 'cancelled', message: 'cancelled', confinement: 'host' }) }
+      }
+      const message = error instanceof Error ? error.message : String(error)
+      return refuse('host command failed', message)
+    }
     let parsed: unknown
     try {
       parsed = JSON.parse(response.text)
     } catch {
       parsed = undefined
     }
-    const failure = rpcFailure(parsed)
+    const requestId =
+      plan.http.body && typeof plan.http.body === 'object' ? (plan.http.body as { id?: unknown }).id : 1
+    const failure = rpcFailure(parsed, requestId)
     const ok = response.status >= 200 && response.status < 300 && !failure
     let media: { url: string; kind: 'image' } | null = null
     if (ok) {
@@ -503,20 +609,35 @@ export async function runHostPlan(plan: HostPlan, runtime: HostRuntime = {}): Pr
     )
   }
   const spawnImpl = runtime.spawn ?? spawnFor(env)
-  const outputDir = mediaTurn(plan) ? await mkdtemp(join(tmpdir(), 'fraymus-host-')) : undefined
+  const socketMedia = mediaTurn(plan) && !runtime.spawn && hostSpawnMode(env) === 'socket'
+  const outputDir = mediaTurn(plan) && !socketMedia ? await mkdtemp(join(tmpdir(), 'fraymus-host-')) : undefined
+  const startedAt = Date.now()
   try {
     if (outputDir && plan.sourceImage) await materializeSource(plan.sourceImage, outputDir, runtime.uploads)
-    const prepared = await prepareCall(plan, outputDir)
+    const stageCwd = socketMedia ? '/fraymus-host-turn' : outputDir
+    const prepared = await prepareCall(plan, stageCwd, !socketMedia)
+    const mediaStage: HostMediaStage | undefined = socketMedia
+      ? {
+          kind: plan.kind === 'video' ? 'video' : 'image',
+          sourceBase64: plan.sourceImage ? (await sourceBytes(plan.sourceImage, runtime.uploads)).toString('base64') : undefined,
+          prompt: plan.env?.FRAYMUS_AVATAR_PROMPT,
+        }
+      : undefined
     const result = await spawnImpl(plan.command, prepared.args, {
       cwd: prepared.cwd ?? plan.cwd,
       env: plan.env,
       signal: runtime.signal,
       stdin: prepared.stdin,
+      media: mediaStage,
     })
     const ok = result.code === 0
     const captured = `${result.stdout}\n${result.stderr}`
     const media = ok && mediaTurn(plan)
-      ? await publishSpawnedMedia(captured, { cwd: prepared.cwd, kind: plan.kind, env })
+      ? result.media
+        ? await publishReturnedMedia(result.media)
+        : socketMedia
+          ? null
+          : await publishSpawnedMedia(captured, { cwd: prepared.cwd, kind: plan.kind, env, startedAt })
       : null
     if (ok && mediaTurn(plan) && !media) {
       return {

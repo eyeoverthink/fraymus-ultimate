@@ -27,7 +27,7 @@ export function classifyToolCall(
     return {
       level: 'high',
       reason:
-        name === 'generate_video' && process.env.FRAYMUS_CREATION_PATH === 'sandbox'
+        name === 'generate_video' && creationPath() !== 'host'
           ? 'queues a GPU video workflow, which can continue after cancellation'
           : 'starts a host video turn on this computer',
     }
@@ -86,8 +86,13 @@ export function classifyToolCall(
   ) {
     return { level: 'low', reason: 'reads or computes in a sandbox' }
   }
-  if (['synthesize_audio', 'render_video'].includes(name)) {
+  if (name === 'synthesize_audio') {
     return { level: 'low', reason: 'makes a local file' }
+  }
+  if (name === 'render_video') {
+    return creationPath() === 'host'
+      ? { level: 'high', reason: 'draws pictures with a signed-in image tool on this computer' }
+      : { level: 'low', reason: 'makes a local file' }
   }
   if (WRITE_WORDS.test(name))
     return { level: 'high', reason: 'its name says it changes or sends something' }

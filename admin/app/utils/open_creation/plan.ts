@@ -454,7 +454,11 @@ function kwantShell(tool: HostTool, args: Record<string, unknown>, env: NodeJS.P
     command: '/bin/sh',
     args: ['-c', command],
     cwd,
-    env: { KWNT_COMPUTER_MODE: 'local', DISPLAY: env.DISPLAY ?? '', BROWSER: 'none' },
+    env: {
+      KWNT_COMPUTER_MODE: 'local',
+      BROWSER: 'none',
+      ...(env.DISPLAY ? { DISPLAY: env.DISPLAY } : {}),
+    },
     rpc: 'execute_shell',
   })
 }

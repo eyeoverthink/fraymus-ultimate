@@ -115,7 +115,7 @@ function propertiesFor(name: string): Record<string, unknown> {
   if (name === 'image_gen' || name === 'image_edit' || name === 'image_generation' || name === 'generate_image' || name === 'image_to_video' || name === 'reference_to_video' || name === 'generate_video') {
     return {
       prompt: s('What to make. This text is the prompt; it is not wrapped as an avatar.'),
-      image: s('Source image: upload:N for an image attached to this message, or an /api/agent-media image URL'),
+      image: s('Source image: an /api/agent-media image URL, or upload:N when this chat attached images'),
       source: s('Same as image'),
     }
   }

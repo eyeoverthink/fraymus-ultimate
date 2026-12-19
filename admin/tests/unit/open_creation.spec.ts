@@ -10,7 +10,8 @@ import { classifyToolCall } from '../../app/utils/duet/risk.js'
 import { permitsTool, parsePolicy } from '../../app/utils/duet/profiles.js'
 import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { mkdtemp, symlink, writeFile } from 'node:fs/promises'
+import { mkdtemp, symlink, utimes, writeFile } from 'node:fs/promises'
+import { connect } from 'node:net'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -23,6 +24,7 @@ import {
   defaultHostSpawn,
   defaultHostToolNames,
   hostToolSchemas,
+  mediaRefsFromText,
   planHostCall,
   runHostTool,
   setHostRuntime,
@@ -42,7 +44,7 @@ function recordSpawn() {
     },
     fetch: async (url, body) => {
       fetched.push({ url, body })
-      return { status: 200, text: '{"ok":true}' }
+      return { status: 200, text: '{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"ok"}]}}' }
     },
   })
 }
@@ -396,21 +398,33 @@ test('media output is taken from JSON and Markdown, and a symlink is not publish
   process.env.AGENT_MEDIA_DIR = join(root, 'published')
   const outside = join(root, 'secret.txt')
   await writeFile(outside, 'secret')
-  const realImage = join(root, 'out.png')
-  const realVideo = join(root, 'out.mp4')
-  await writeFile(realImage, Buffer.from('png-bytes'))
-  await writeFile(realVideo, Buffer.from('mp4-bytes'))
-  const link = join(root, 'linked.png')
-  await symlink(outside, link)
+  const stale = join(root, 'stale.png')
+  await writeFile(stale, Buffer.from('old-bytes'))
+  const old = new Date(Date.now() - 60_000)
+  await utimes(stale, old, old)
   try {
     setHostRuntime({
-      spawn: async () => ({ code: 0, stdout: `{"path":"${link}"}`, stderr: '' }),
+      spawn: async (_command, _args, opts) => {
+        const link = join(opts?.cwd ?? root, 'linked.png')
+        await symlink(outside, link)
+        return { code: 0, stdout: `{"path":"${link}"}`, stderr: '' }
+      },
     })
     const blocked = await withApprovedHostCall(() => runHostTool('generate_image', { prompt: 'a red fox' }, { env: { FRAYMUS_IN_CONTAINER: '0' } }))
     assert.equal(JSON.parse(blocked.content).status, 'no-asset')
 
     setHostRuntime({
-      spawn: async () => ({ code: 0, stdout: `![image](${realImage})`, stderr: '' }),
+      spawn: async () => ({ code: 0, stdout: `![image](${stale})`, stderr: '' }),
+    })
+    const reused = await withApprovedHostCall(() => runHostTool('generate_image', { prompt: 'a red fox' }, { env: { FRAYMUS_IN_CONTAINER: '0' } }))
+    assert.equal(JSON.parse(reused.content).status, 'no-asset')
+
+    setHostRuntime({
+      spawn: async (_command, _args, opts) => {
+        const realImage = join(opts?.cwd ?? root, 'out.png')
+        await writeFile(realImage, Buffer.from('png-bytes'))
+        return { code: 0, stdout: `![image](${realImage})`, stderr: '' }
+      },
     })
     const image = await withApprovedHostCall(() => runHostTool('generate_image', { prompt: 'a red fox' }, { env: { FRAYMUS_IN_CONTAINER: '0' } }))
     const imageBody = JSON.parse(image.content)
@@ -420,7 +434,13 @@ test('media output is taken from JSON and Markdown, and a symlink is not publish
     assert.equal(image.artifact?.kind, 'image')
 
     setHostRuntime({
-      spawn: async () => ({ code: 0, stdout: `${realImage}\n${realVideo}`, stderr: '' }),
+      spawn: async (_command, _args, opts) => {
+        const realImage = join(opts?.cwd ?? root, 'out.png')
+        const realVideo = join(opts?.cwd ?? root, 'out.mp4')
+        await writeFile(realImage, Buffer.from('png-bytes'))
+        await writeFile(realVideo, Buffer.from('mp4-bytes'))
+        return { code: 0, stdout: `${realImage}\n${realVideo}`, stderr: '' }
+      },
     })
     const video = await withApprovedHostCall(() => runHostTool('generate_video', { prompt: 'the fox walks' }, { env: { FRAYMUS_IN_CONTAINER: '0' } }))
     assert.equal(video.artifact?.kind, 'video')
@@ -448,6 +468,7 @@ test('Kwant JSON-RPC errors are failures, and a screenshot is saved before the b
         status: 200,
         text: JSON.stringify({
           jsonrpc: '2.0',
+          id: 1,
           result: { content: [{ type: 'image', mimeType: 'image/jpeg', data: jpeg }], isError: false },
         }),
       }
@@ -462,7 +483,7 @@ test('Kwant JSON-RPC errors are failures, and a screenshot is saved before the b
     setHostRuntime({
       fetch: async () => ({
         status: 200,
-        text: JSON.stringify({ jsonrpc: '2.0', result: { isError: true, content: [{ type: 'text', text: 'no page' }] } }),
+        text: JSON.stringify({ jsonrpc: '2.0', id: 1, result: { isError: true, content: [{ type: 'text', text: 'no page' }] } }),
       }),
     })
     const failed = await withApprovedHostCall(() =>
@@ -521,5 +542,98 @@ test('the host socket runner executes an approved shell on the host', async () =
   } finally {
     runner.kill('SIGTERM')
     setHostRuntime(null)
+  }
+})
+
+test('JSON media paths keep spaces, and a non JSON-RPC browser reply is a failure', async () => {
+  assert.deepEqual(mediaRefsFromText('{"path":"/tmp/codex home/out.png"}'), ['/tmp/codex home/out.png'])
+  setHostRuntime({
+    fetch: async () => ({ status: 200, text: '{"ok":true}' }),
+  })
+  const failed = await withApprovedHostCall(() =>
+    runHostTool('browser_open', { url: 'https://example.com' }, { env: { KWANT_URL: 'http://127.0.0.1:9' } })
+  )
+  assert.equal(failed.ok, false)
+  setHostRuntime(null)
+})
+
+test('host shell keeps the runner display when the admin has none, and children do not inherit the runner token', async () => {
+  await withApprovedHostCall(async () => {
+    const plan = planHostCall('execute_shell', { command: 'printf hi' }, {})
+    assert.equal(plan?.env?.DISPLAY, undefined)
+  })
+  const previous = process.env.FRAYMUS_HOST_TOKEN
+  process.env.FRAYMUS_HOST_TOKEN = 'secret-token-value-xx'
+  try {
+    const result = await defaultHostSpawn('/bin/sh', ['-c', 'printf %s "${FRAYMUS_HOST_TOKEN-}"'], {})
+    assert.equal(result.stdout, '')
+  } finally {
+    if (previous === undefined) delete process.env.FRAYMUS_HOST_TOKEN
+    else process.env.FRAYMUS_HOST_TOKEN = previous
+  }
+})
+
+test('generate_video approval text follows the active creation path', () => {
+  const previousContainer = process.env.FRAYMUS_IN_CONTAINER
+  const previousPath = process.env.FRAYMUS_CREATION_PATH
+  try {
+    process.env.FRAYMUS_IN_CONTAINER = '1'
+    delete process.env.FRAYMUS_CREATION_PATH
+    assert.match(classifyToolCall('generate_video', {}).reason, /GPU/)
+    process.env.FRAYMUS_IN_CONTAINER = '0'
+    assert.match(classifyToolCall('generate_video', {}).reason, /host video/)
+    assert.equal(classifyToolCall('render_video', {}).level, 'high')
+  } finally {
+    if (previousContainer === undefined) delete process.env.FRAYMUS_IN_CONTAINER
+    else process.env.FRAYMUS_IN_CONTAINER = previousContainer
+    if (previousPath === undefined) delete process.env.FRAYMUS_CREATION_PATH
+    else process.env.FRAYMUS_CREATION_PATH = previousPath
+  }
+})
+
+test('the host runner rejects a null request and stages media on the host', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'fraymus-runner-'))
+  const sock = join(dir, 'runner.sock')
+  const token = 'test-token-0123456789'
+  const runner = spawn(process.execPath, [join(import.meta.dirname, '../../../install/host-creation-runner.mjs'), sock], {
+    env: { ...process.env, FRAYMUS_HOST_TOKEN: token },
+    stdio: 'ignore',
+  })
+  const started = Date.now()
+  while (!existsSync(sock) && Date.now() - started < 3000) {
+    await new Promise((resolve) => setTimeout(resolve, 20))
+  }
+  const ask = (payload: unknown) =>
+    new Promise<any>((resolve, reject) => {
+      const socket = connect(sock)
+      socket.setEncoding('utf8')
+      let buf = ''
+      socket.on('connect', () => socket.write(`${typeof payload === 'string' ? payload : JSON.stringify(payload)}\n`))
+      socket.on('data', (chunk) => {
+        buf += chunk
+      })
+      socket.on('error', reject)
+      socket.on('end', () => {
+        try {
+          resolve(JSON.parse(buf))
+        } catch (error) {
+          reject(error)
+        }
+      })
+    })
+  try {
+    const rejected = await ask('null')
+    assert.match(String(rejected.stderr), /invalid request/)
+    const media = await ask({
+      token,
+      command: '/bin/sh',
+      args: ['-c', 'printf png-bytes > out.png; printf %s "${FRAYMUS_HOST_TOKEN-}"'],
+      media: { kind: 'image' },
+    })
+    assert.equal(media.code, 0)
+    assert.equal(media.stdout, '')
+    assert.equal(Buffer.from(media.media.data, 'base64').toString(), 'png-bytes')
+  } finally {
+    runner.kill('SIGTERM')
   }
 })

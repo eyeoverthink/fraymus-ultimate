@@ -54,12 +54,13 @@ test('schemas, handlers and names agree; media tools are added only when their s
     ...chatHostToolNames(),
     'synthesize_audio',
     'analyze_image',
-    'render_video',
   ])
   assert.deepEqual(
     Object.keys(buildAgentTools(all)).sort(),
-    [...AGENT_TOOL_NAMES, ...chatHostToolNames(), 'synthesize_audio', 'analyze_image', 'render_video'].sort()
+    [...AGENT_TOOL_NAMES, ...chatHostToolNames(), 'synthesize_audio', 'analyze_image'].sort()
   )
+  assert.equal(availableToolNames({ ...all, approvals: true }).includes('render_video'), true)
+  assert.equal(availableToolNames({ ...all, approvals: true }).includes('generate_image'), true)
   assert.deepEqual(
     agentToolSchemas(['web_search', 'generate_image']).map((s) => s.function.name),
     ['web_search', 'generate_image']
