@@ -250,7 +250,9 @@ def relay_response(upstream: socket.socket, client: socket.socket, method: str) 
         if 100 <= code < 200 and code != 101:
             pending = extra
             continue
-        if method.upper() == "HEAD" or code in {204, 304} or code == 101:
+        if code == 101:
+            return True
+        if method.upper() == "HEAD" or code in {204, 304}:
             return False
         encoding = (_header_value(head, "transfer-encoding") or "").lower()
         if "chunked" in encoding:
