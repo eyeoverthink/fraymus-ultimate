@@ -108,21 +108,33 @@ def guard_active_versions(root: Path) -> None:
         guard_path(root, Path("REA") / "components" / tool / version / "component.json")
 
 
-def _unquote_git_path(entry: str) -> str:
-    """Decode a Git C-quoted path, or return the entry when it is not quoted."""
-    if not entry.startswith('"'):
-        if '"' in entry:
+def _unquote_git_path(entry: bytes) -> bytes:
+    """Decode a Git C-quoted path as bytes, or return the entry when it is not quoted."""
+    if not entry.startswith(b'"'):
+        if b'"' in entry:
             _reject_escape()
         return entry
-    if len(entry) < 2 or not entry.endswith('"'):
+    if len(entry) < 2 or not entry.endswith(b'"'):
         _reject_escape()
     body = entry[1:-1]
-    out = []
+    out = bytearray()
     index = 0
-    escapes = {"a": "\a", "b": "\b", "f": "\f", "n": "\n", "r": "\r", "t": "\t", "v": "\v", "\\": "\\", '"': '"'}
+    escapes = {
+        ord("a"): 7,
+        ord("b"): 8,
+        ord("f"): 12,
+        ord("n"): 10,
+        ord("r"): 13,
+        ord("t"): 9,
+        ord("v"): 11,
+        ord("\\"): 92,
+        ord('"'): 34,
+    }
     while index < len(body):
         char = body[index]
-        if char != "\\":
+        if char == ord('"'):
+            _reject_escape()
+        if char != ord("\\"):
             out.append(char)
             index += 1
             continue
@@ -134,23 +146,35 @@ def _unquote_git_path(entry: str) -> str:
             out.append(escapes[nxt])
             index += 1
             continue
-        if nxt in "01234567":
-            octal = nxt
-            index += 1
-            while index < len(body) and len(octal) < 3 and body[index] in "01234567":
-                octal += body[index]
-                index += 1
-            out.append(chr(int(octal, 8)))
-            continue
-        _reject_escape()
-    return "".join(out)
+        digits = body[index:index + 3]
+        if len(digits) != 3 or any(digit not in b"01234567" for digit in digits):
+            _reject_escape()
+        value = int(digits, 8)
+        if value > 255:
+            _reject_escape()
+        out.append(value)
+        index += 3
+    return bytes(out)
 
 
-def _guard_tree(root: Path, directory: Path) -> None:
-    """Refuse any Git metadata path, including a symlink, whose real location leaves the workspace."""
-    if not _inside(root, directory):
+def _scan_error(_error: OSError) -> None:
+    _reject_escape()
+
+
+def _guard_tree(root: Path, directory: Path, seen: set[Path] | None = None) -> None:
+    """Refuse any Git metadata path, including a followed directory symlink, that leaves the workspace."""
+    if seen is None:
+        seen = set()
+    try:
+        resolved = directory.resolve()
+    except OSError:
         _reject_escape()
-    for dirpath, dirnames, filenames in os.walk(directory, followlinks=False):
+    if not _inside(root, resolved):
+        _reject_escape()
+    if resolved in seen:
+        return
+    seen.add(resolved)
+    for dirpath, dirnames, filenames in os.walk(resolved, followlinks=False, onerror=_scan_error):
         base = Path(dirpath)
         if not _inside(root, base):
             _reject_escape()
@@ -162,10 +186,26 @@ def _guard_tree(root: Path, directory: Path) -> None:
                 _reject_escape()
             if not _inside(root, path):
                 _reject_escape()
+            if path.is_symlink():
+                try:
+                    is_dir = path.is_dir()
+                except OSError:
+                    _reject_escape()
+                if is_dir:
+                    _guard_tree(root, path, seen)
 
 
-def _guard_alternates(root: Path, git_dir: Path) -> None:
-    objects = git_dir / "objects"
+def _guard_alternates(root: Path, objects: Path, seen: set[Path] | None = None) -> None:
+    """Check one object store and every store named by its alternates file."""
+    if seen is None:
+        seen = set()
+    try:
+        resolved = objects.resolve()
+    except OSError:
+        _reject_escape()
+    if resolved in seen:
+        return
+    seen.add(resolved)
     alternates = objects / "info" / "alternates"
     try:
         alternates.lstat()
@@ -178,24 +218,24 @@ def _guard_alternates(root: Path, git_dir: Path) -> None:
     if not _inside(root, alternates):
         _reject_escape()
     try:
-        text = alternates.read_text("utf8")
+        data = alternates.read_bytes()
     except OSError:
         _reject_escape()
-    for line in text.splitlines():
-        entry = line.strip()
-        if not entry or entry.startswith("#"):
+    for entry in data.split(b"\n"):
+        if not entry or entry.startswith(b"#"):
             continue
-        decoded = _unquote_git_path(entry)
+        decoded = os.fsdecode(_unquote_git_path(entry))
         target = Path(decoded)
         if not target.is_absolute():
             target = objects / target
         if not _inside(root, target):
             _reject_escape()
+        _guard_alternates(root, target, seen)
 
 
 def _guard_object_store(root: Path, git_dir: Path) -> None:
     _guard_tree(root, git_dir)
-    _guard_alternates(root, git_dir)
+    _guard_alternates(root, git_dir / "objects")
     commondir = git_dir / "commondir"
     try:
         commondir.lstat()
@@ -221,7 +261,7 @@ def _guard_object_store(root: Path, git_dir: Path) -> None:
     resolved = common.resolve()
     if resolved != git_dir.resolve():
         _guard_tree(root, resolved)
-        _guard_alternates(root, resolved)
+        _guard_alternates(root, resolved / "objects")
 
 
 def guard_task_git(root: Path, task: str) -> None:
