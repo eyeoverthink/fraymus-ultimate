@@ -1,11 +1,11 @@
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { defineTool } from "@grok/agent-sdk/tools";
 import * as z from "zod/v4";
-import { realFile, sandboxTools, underWorkspace } from "../lib/paths.js";
+import { realFile, sandboxTools, writableDir } from "../lib/paths.js";
 
 function escapeHtml(value: string): string {
   return value.replace(/[&<>"']/g, (ch) => {
@@ -29,19 +29,14 @@ export default defineTool({
     pdf: z.boolean().default(true),
   }),
   async execute(input) {
-    let dir: string;
     let htmlPath: string;
     let pdfPath: string;
-    let receipts: string;
+    let chain: string;
     try {
-      dir = underWorkspace(path.join("docs", input.topic));
-      mkdirSync(dir, { recursive: true });
-      dir = realpathSync(dir);
+      const dir = writableDir(path.join("docs", input.topic));
       htmlPath = realFile(path.join(dir, "index.html"));
       pdfPath = realFile(path.join(dir, "index.pdf"));
-      receipts = underWorkspace("receipts");
-      mkdirSync(receipts, { recursive: true });
-      receipts = realpathSync(receipts);
+      chain = realFile(path.join(writableDir("receipts"), "chain.jsonl"));
     } catch (err) {
       return { ok: false, created: false, error: (err as Error).message };
     }
@@ -95,7 +90,7 @@ p.stop()
         timeout: 20_000,
         env: {
           ...process.env,
-          FRAYMUS_RECEIPTS: path.join(receipts, "chain.jsonl"),
+          FRAYMUS_RECEIPTS: chain,
         },
       }
     );

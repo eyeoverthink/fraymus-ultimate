@@ -1,9 +1,8 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { defineTool } from "@grok/agent-sdk/tools";
 import * as z from "zod/v4";
-import { sandboxTools, underWorkspace, workspace } from "../lib/paths.js";
+import { realFile, sandboxTools, underWorkspace, workspace, writableDir } from "../lib/paths.js";
 
 export default defineTool({
   description:
@@ -18,13 +17,20 @@ export default defineTool({
   }),
   async execute(input) {
     let out: string;
+    let chain: string;
     try {
-      out = underWorkspace(input.out);
+      const lexical = underWorkspace(input.out);
+      const parent = path.relative(workspace(), path.dirname(lexical));
+      const dir = writableDir(parent === "" ? "." : parent);
+      const base = path.join(dir, path.basename(lexical, ".mp4"));
+      out = realFile(`${base}.mp4`);
+      realFile(`${base}.wav`);
+      realFile(`${base}.srt`);
+      realFile(`${base}.png`);
+      chain = realFile(path.join(writableDir("receipts"), "chain.jsonl"));
     } catch (err) {
       return { ok: false, created: false, error: (err as Error).message };
     }
-    mkdirSync(path.dirname(out), { recursive: true });
-    mkdirSync(path.join(workspace(), "receipts"), { recursive: true });
     const args = [
       path.join(sandboxTools, "make_video.py"),
       "--text",
@@ -41,7 +47,7 @@ export default defineTool({
       maxBuffer: 2_000_000,
       env: {
         ...process.env,
-        FRAYMUS_RECEIPTS: path.join(workspace(), "receipts", "chain.jsonl"),
+        FRAYMUS_RECEIPTS: chain,
       },
     });
     const stdout = (run.stdout || "").trim().slice(0, 4000);

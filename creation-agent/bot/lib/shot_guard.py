@@ -1,18 +1,23 @@
 #!/usr/bin/env python3
-"""Run shot.py after blocking loopback, private-network, and metadata targets.
+"""Run shot.py behind a pinning proxy.
 
-Chromium is patched before shot.py launches it, so the document, redirects,
-and subresources all pass the same check. CREATION_AGENT_ALLOW_LOCAL_PAGES=1
-is the operator opt-in for trusted local pages. File URLs still have to land
-inside CREATION_WORKSPACE_REAL.
+Chromium is launched with service workers blocked and with a local proxy that
+connects to the address it just validated. Redirects and subresources use that
+same proxy, including targets Chromium would otherwise bypass. Shared address
+space (100.64.0.0/10) is refused along with every other non-global address.
+CREATION_AGENT_ALLOW_LOCAL_PAGES=1 is the operator opt-in for trusted local
+pages. File URLs still have to land inside CREATION_WORKSPACE_REAL.
 """
 from __future__ import annotations
 
 import ipaddress
 import os
 import runpy
+import select
 import socket
 import sys
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
@@ -26,7 +31,9 @@ METADATA = {
 }
 
 
-def private_ip(text: str) -> bool:
+def address_blocked(text: str) -> bool:
+    if ALLOW_LOCAL:
+        return False
     try:
         ip = ipaddress.ip_address(text.split("%", 1)[0])
     except ValueError:
@@ -34,27 +41,36 @@ def private_ip(text: str) -> bool:
     mapped = getattr(ip, "ipv4_mapped", None)
     if mapped is not None:
         ip = mapped
-    return bool(
-        ip.is_private
-        or ip.is_loopback
-        or ip.is_link_local
-        or ip.is_multicast
-        or ip.is_reserved
-        or ip.is_unspecified
-    )
+    return not ip.is_global
 
 
-def host_blocked(host: str) -> bool:
+def pinned_address(host: str) -> str | None:
     name = host.strip("[]").rstrip(".").lower()
-    if name in METADATA or name.endswith(".localhost") or name.endswith(".local") or name.endswith(".internal"):
-        return True
-    if private_ip(name):
-        return True
+    if not ALLOW_LOCAL and (
+        name in METADATA or name.endswith(".localhost") or name.endswith(".local") or name.endswith(".internal")
+    ):
+        return None
+    if address_blocked(name):
+        return None
     try:
-        infos = socket.getaddrinfo(name, None)
+        ipaddress.ip_address(name.split("%", 1)[0])
+        return name
+    except ValueError:
+        pass
+    try:
+        infos = socket.getaddrinfo(name, None, type=socket.SOCK_STREAM)
     except socket.gaierror:
-        return True
-    return any(private_ip(info[4][0]) for info in infos)
+        return None
+    if not infos:
+        return None
+    chosen = None
+    for info in infos:
+        addr = info[4][0]
+        if address_blocked(addr):
+            return None
+        if chosen is None:
+            chosen = addr
+    return chosen
 
 
 def file_inside_workspace(url: str) -> bool:
@@ -81,13 +97,136 @@ def url_allowed(url: str) -> bool:
         return False
     if ALLOW_LOCAL:
         return True
-    return not host_blocked(parsed.hostname)
+    return pinned_address(parsed.hostname) is not None
 
 
-def install() -> None:
+def split_host_port(target: str, default: int) -> tuple[str, int]:
+    if target.startswith("["):
+        host, _, rest = target[1:].partition("]")
+        port = int(rest[1:]) if rest.startswith(":") and rest[1:].isdigit() else default
+        return host, port
+    host, sep, port_s = target.rpartition(":")
+    if sep and port_s.isdigit():
+        return host, int(port_s)
+    return target, default
+
+
+def tunnel(left: socket.socket, right: socket.socket) -> None:
+    pair = [left, right]
+    try:
+        while True:
+            readable, _, _ = select.select(pair, [], [], 20)
+            if not readable:
+                return
+            for sock in readable:
+                other = right if sock is left else left
+                data = sock.recv(65536)
+                if not data:
+                    return
+                other.sendall(data)
+    except OSError:
+        return
+    finally:
+        for sock in pair:
+            try:
+                sock.close()
+            except OSError:
+                pass
+
+
+class PinHandler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, fmt: str, *args) -> None:
+        return
+
+    def do_CONNECT(self) -> None:
+        host, port = split_host_port(self.path, 443)
+        ip = pinned_address(host)
+        if ip is None:
+            self.send_error(403, "blocked")
+            return
+        try:
+            upstream = socket.create_connection((ip, port), timeout=20)
+        except OSError:
+            self.send_error(502, "unreachable")
+            return
+        self.send_response(200, "Connection Established")
+        self.end_headers()
+        tunnel(self.connection, upstream)
+
+    def _forward(self) -> None:
+        parsed = urlparse(self.path)
+        if parsed.scheme != "http" or not parsed.hostname:
+            self.send_error(400, "blocked")
+            return
+        ip = pinned_address(parsed.hostname)
+        if ip is None:
+            self.send_error(403, "blocked")
+            return
+        length = int(self.headers.get("Content-Length", "0") or "0")
+        body = self.rfile.read(length) if length else None
+        try:
+            upstream = socket.create_connection((ip, parsed.port or 80), timeout=20)
+        except OSError:
+            self.send_error(502, "unreachable")
+            return
+        path = parsed.path or "/"
+        if parsed.query:
+            path = f"{path}?{parsed.query}"
+        header_lines = [f"{self.command} {path} HTTP/1.1", f"Host: {parsed.netloc}"]
+        for key, value in self.headers.items():
+            if key.lower() in {"host", "proxy-connection", "proxy-authorization"}:
+                continue
+            header_lines.append(f"{key}: {value}")
+        payload = ("\r\n".join(header_lines) + "\r\n\r\n").encode()
+        try:
+            upstream.sendall(payload)
+            if body:
+                upstream.sendall(body)
+            while True:
+                chunk = upstream.recv(65536)
+                if not chunk:
+                    break
+                self.connection.sendall(chunk)
+        except OSError:
+            self.send_error(502, "unreachable")
+        finally:
+            upstream.close()
+
+    def do_GET(self) -> None:
+        self._forward()
+
+    def do_HEAD(self) -> None:
+        self._forward()
+
+    def do_POST(self) -> None:
+        self._forward()
+
+    def do_PUT(self) -> None:
+        self._forward()
+
+    def do_DELETE(self) -> None:
+        self._forward()
+
+    def do_OPTIONS(self) -> None:
+        self._forward()
+
+    def do_PATCH(self) -> None:
+        self._forward()
+
+
+def start_proxy() -> ThreadingHTTPServer:
+    server = ThreadingHTTPServer(("127.0.0.1", 0), PinHandler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+def install(proxy_port: int) -> None:
     import playwright.sync_api as api
 
     original = api.sync_playwright
+    proxy = f"http://127.0.0.1:{proxy_port}"
 
     def sync_playwright():
         manager = original()
@@ -98,10 +237,15 @@ def install() -> None:
                 launch = playwright.chromium.launch
 
                 def guarded_launch(*args, **kwargs):
+                    launch_args = list(kwargs.get("args") or [])
+                    launch_args.append("--proxy-bypass-list=<-loopback>")
+                    kwargs["args"] = launch_args
+                    kwargs["proxy"] = {"server": proxy}
                     browser = launch(*args, **kwargs)
                     new_page = browser.new_page
 
                     def guarded_page(*page_args, **page_kwargs):
+                        page_kwargs["service_workers"] = "block"
                         page = new_page(*page_args, **page_kwargs)
 
                         def handle(route):
@@ -130,10 +274,14 @@ def install() -> None:
 def main() -> None:
     if len(sys.argv) < 2:
         raise SystemExit("shot_guard.py needs the shot.py path and its arguments")
-    install()
-    shot = sys.argv[1]
-    sys.argv = sys.argv[1:]
-    runpy.run_path(shot, run_name="__main__")
+    server = start_proxy()
+    try:
+        install(server.server_address[1])
+        shot = sys.argv[1]
+        sys.argv = sys.argv[1:]
+        runpy.run_path(shot, run_name="__main__")
+    finally:
+        server.shutdown()
 
 
 if __name__ == "__main__":

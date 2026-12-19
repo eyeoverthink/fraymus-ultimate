@@ -74,6 +74,15 @@ function pathExists(file: string): boolean {
   }
 }
 
+/** Create a workspace directory and return its real path. A symlink that leaves the workspace is refused. */
+export function writableDir(rel: string): string {
+  const dir = underWorkspace(rel);
+  mkdirSync(dir, { recursive: true });
+  const real = realpathSync(dir);
+  if (!inside(workspace(), real)) throw new Error("Path escapes the creation workspace");
+  return real;
+}
+
 /** Refuse to write through a symlink, then return the real file path. */
 export function realFile(file: string): string {
   const root = workspace();

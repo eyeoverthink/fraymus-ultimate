@@ -1,5 +1,7 @@
 import { lookup } from "node:dns/promises";
 import { realpathSync } from "node:fs";
+import http from "node:http";
+import https from "node:https";
 import { BlockList, isIP } from "node:net";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -44,12 +46,63 @@ function hostBlocked(host: string): boolean {
   return false;
 }
 
-async function resolvesPrivate(host: string): Promise<boolean> {
-  const name = host.replace(/^\[|\]$/g, "");
-  if (isIP(name)) return hostBlocked(name);
+/** Resolve once and return one public address. Every record must be public, and the later socket uses this address. */
+async function pinPublicAddress(host: string): Promise<string> {
+  const name = host.replace(/^\[|\]$/g, "").replace(/\.$/, "");
+  if (isIP(name)) {
+    if (!localPagesAllowed() && hostBlocked(name)) {
+      throw new Error("Refusing a loopback, private-network, or metadata URL. Set CREATION_AGENT_ALLOW_LOCAL_PAGES=1 for a trusted local page.");
+    }
+    return name;
+  }
+  if (!localPagesAllowed() && hostBlocked(name)) {
+    throw new Error("Refusing a loopback, private-network, or metadata URL. Set CREATION_AGENT_ALLOW_LOCAL_PAGES=1 for a trusted local page.");
+  }
   const records = await lookup(name, { all: true, verbatim: true });
-  if (records.length === 0) return true;
-  return records.some((record) => hostBlocked(record.address));
+  if (records.length === 0) {
+    throw new Error("Refusing the page because its address could not be pinned.");
+  }
+  if (!localPagesAllowed() && records.some((record) => hostBlocked(record.address))) {
+    throw new Error("Refusing a loopback, private-network, or metadata URL. Set CREATION_AGENT_ALLOW_LOCAL_PAGES=1 for a trusted local page.");
+  }
+  return records[0].address;
+}
+
+function lookupPinned(address: string) {
+  const family = isIP(address) === 6 ? 6 : 4;
+  return (hostname: string, options: unknown, callback?: (err: NodeJS.ErrnoException | null, address: string, family: number) => void) => {
+    const done = typeof options === "function" ? options : callback;
+    done?.(null, address, family);
+  };
+}
+
+function pinnedGet(raw: string, address: string): Promise<{ status: number; location: string | string[] | null }> {
+  const url = new URL(raw);
+  const lib = url.protocol === "https:" ? https : http;
+  const family = isIP(address) === 6 ? 6 : 4;
+  return new Promise((resolve, reject) => {
+    const req = lib.request(
+      {
+        protocol: url.protocol,
+        hostname: url.hostname,
+        port: url.port || (url.protocol === "https:" ? 443 : 80),
+        path: `${url.pathname}${url.search}`,
+        method: "GET",
+        headers: { host: url.host, "user-agent": "creation-agent" },
+        lookup: lookupPinned(address),
+        servername: isIP(url.hostname) ? undefined : url.hostname,
+        family,
+        timeout: 8000,
+      },
+      (res) => {
+        res.resume();
+        resolve({ status: res.statusCode ?? 0, location: res.headers.location ?? null });
+      },
+    );
+    req.on("timeout", () => req.destroy(new Error("Refusing the page because its address could not be pinned.")));
+    req.on("error", () => reject(new Error("Refusing the page because its address could not be pinned.")));
+    req.end();
+  });
 }
 
 function fileInsideWorkspace(url: URL): string {
@@ -80,35 +133,22 @@ async function checkPageUrl(raw: string): Promise<string> {
   if (url.protocol !== "http:" && url.protocol !== "https:") {
     throw new Error("URL must be http or https");
   }
-  if (!localPagesAllowed()) {
-    const host = url.hostname;
-    if (hostBlocked(host) || await resolvesPrivate(host)) {
-      throw new Error("Refusing a loopback, private-network, or metadata URL. Set CREATION_AGENT_ALLOW_LOCAL_PAGES=1 for a trusted local page.");
-    }
+  if (!localPagesAllowed() && hostBlocked(url.hostname)) {
+    throw new Error("Refusing a loopback, private-network, or metadata URL. Set CREATION_AGENT_ALLOW_LOCAL_PAGES=1 for a trusted local page.");
   }
   return url.href;
 }
 
-function refusal(err: unknown): boolean {
-  const message = err instanceof Error ? err.message : "";
-  return /Refusing|credentials|Invalid URL|Local pages|escapes|must be http|Too many redirects/.test(message);
-}
-
-/** Public http(s) only, unless the operator opts in to trusted local pages. Redirect hops are checked too. */
+/** Public http(s) only, unless the operator opts in to trusted local pages. Each redirect hop is pinned to the address just validated. */
 export async function publicPageUrl(raw: string): Promise<string> {
   let current = await checkPageUrl(raw);
   if (!current.startsWith("http")) return current;
   for (let hop = 0; hop < 5; hop++) {
-    try {
-      const res = await fetch(current, { method: "GET", redirect: "manual", signal: AbortSignal.timeout(8000) });
-      const loc = res.headers.get("location");
-      await res.body?.cancel().catch(() => undefined);
-      if (res.status < 300 || res.status >= 400 || !loc) return current;
-      current = await checkPageUrl(new URL(loc, current).href);
-    } catch (err) {
-      if (refusal(err)) throw err;
-      return current;
-    }
+    const address = await pinPublicAddress(new URL(current).hostname);
+    const res = await pinnedGet(current, address);
+    const loc = Array.isArray(res.location) ? res.location[0] : res.location;
+    if (res.status < 300 || res.status >= 400 || !loc) return current;
+    current = await checkPageUrl(new URL(loc, current).href);
   }
   throw new Error("Too many redirects");
 }

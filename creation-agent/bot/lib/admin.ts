@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { toTree, type Tree } from "./json.js";
-import { repoRoot, workspace } from "./paths.js";
+import { repoRoot, writableDir } from "./paths.js";
 import { tsxCli } from "./gates.js";
 
 const entries = {
@@ -98,9 +98,15 @@ export function callAdmin(
       message: "tsx is not available, so the admin module was not loaded. Nothing was sent.",
     };
   }
+  let mediaDir: string;
+  try {
+    mediaDir = writableDir("agent-media");
+  } catch (err) {
+    return { ok: false, created: false, error: (err as Error).message };
+  }
   const env: NodeJS.ProcessEnv = {
     ...process.env,
-    AGENT_MEDIA_DIR: path.join(workspace(), "agent-media"),
+    AGENT_MEDIA_DIR: mediaDir,
     ...envExtra,
   };
   if (entry === "motion" && env.COMFY_VIDEO_WORKFLOW?.trim()) {

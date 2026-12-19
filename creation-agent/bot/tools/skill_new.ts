@@ -1,9 +1,8 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { defineTool } from "@grok/agent-sdk/tools";
 import * as z from "zod/v4";
-import { sandboxTools, workspace } from "../lib/paths.js";
+import { realFile, sandboxTools, writableDir } from "../lib/paths.js";
 
 export default defineTool({
   description:
@@ -16,10 +15,15 @@ export default defineTool({
     script: z.boolean().default(false),
   }),
   async execute(input) {
-    const skills = path.join(workspace(), "skills");
-    const receipts = path.join(workspace(), "receipts");
-    mkdirSync(skills, { recursive: true });
-    mkdirSync(receipts, { recursive: true });
+    let skills: string;
+    let chain: string;
+    try {
+      skills = writableDir("skills");
+      realFile(path.join(skills, "README.md"));
+      chain = realFile(path.join(writableDir("receipts"), "chain.jsonl"));
+    } catch (err) {
+      return { ok: false, created: false, error: (err as Error).message };
+    }
     const args = [
       path.join(sandboxTools, "skill.py"),
       "new",
@@ -34,7 +38,7 @@ export default defineTool({
       env: {
         ...process.env,
         FRAYMUS_SKILLS: skills,
-        FRAYMUS_RECEIPTS: path.join(receipts, "chain.jsonl"),
+        FRAYMUS_RECEIPTS: chain,
       },
     });
     return {
