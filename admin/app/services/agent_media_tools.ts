@@ -22,8 +22,8 @@ export function mediaTools(
   chatModel: string | null,
   visionModel: string | null,
   uploads: string[] = []
-): Pick<AgentToolDeps, 'image' | 'speech' | 'vision' | 'video' | 'motion'> {
-  const deps: ReturnType<typeof mediaTools> = { video: process.env.AGENT_VIDEO === '1' }
+): Pick<AgentToolDeps, 'image' | 'speech' | 'vision' | 'video' | 'motion' | 'uploads'> {
+  const deps: ReturnType<typeof mediaTools> = { video: process.env.AGENT_VIDEO === '1', uploads }
   if (process.env.COMFY_URL) {
     deps.image = {
       baseUrl: process.env.COMFY_URL,

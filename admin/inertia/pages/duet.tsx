@@ -60,6 +60,31 @@ async function setSetting(key: string, value: unknown) {
   })
 }
 
+const OPERATOR_TOKEN_KEY = 'fraymus:operatorToken'
+let backgroundAuthPrompted = false
+
+function operatorHeaders(): Record<string, string> {
+  const token = sessionStorage.getItem(OPERATOR_TOKEN_KEY)
+  return token ? { 'x-fraymus-admin-token': token } : {}
+}
+
+async function duetFetch(input: string, init: RequestInit = {}, promptOnAuth = false) {
+  const headers = { ...(init.headers as Record<string, string> | undefined), ...operatorHeaders() }
+  let response = await fetch(input, { ...init, headers })
+  if (response.status === 503) return response
+  if (response.status !== 401) return response
+  sessionStorage.removeItem(OPERATOR_TOKEN_KEY)
+  if (!promptOnAuth && backgroundAuthPrompted) return response
+  if (!promptOnAuth) backgroundAuthPrompted = true
+  const token = window.prompt(
+    'Operator token (FRAYMUS_MIRROR_ADMIN_TOKEN) required while host creation is on:'
+  )
+  if (!token) return response
+  sessionStorage.setItem(OPERATOR_TOKEN_KEY, token)
+  backgroundAuthPrompted = false
+  return fetch(input, { ...init, headers: { ...headers, 'x-fraymus-admin-token': token } })
+}
+
 export default function Duet() {
   const [msgs, setMsgs] = useState<Msg[]>([])
   const [cards, setCards] = useState<Record<string, Card>>({})
@@ -82,8 +107,12 @@ export default function Duet() {
   const lastId = useRef<string | null>(null)
 
   const load = useCallback(async () => {
-    const r = await fetch('/api/duet/messages')
-    if (!r.ok) return
+    const r = await duetFetch('/api/duet/messages')
+    if (!r.ok) {
+      const body = await r.json().catch(() => ({}))
+      setNote(body.error || body.message || 'Could not load Duet')
+      return
+    }
     const j = await r.json()
     setMsgs(j.messages)
     setCards(j.approvals)
@@ -149,18 +178,25 @@ export default function Duet() {
     setBusy(true)
     setNote('')
     try {
-      const r = await fetch('/api/duet/messages', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          text: t,
-          task: asTask,
-          profile,
-          mode,
-          gatewayModel: gateway || undefined,
-        }),
-      })
-      if (!r.ok) throw new Error((await r.json()).message || 'Could not queue job')
+      const r = await duetFetch(
+        '/api/duet/messages',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            text: t,
+            task: asTask,
+            profile,
+            mode,
+            gatewayModel: gateway || undefined,
+          }),
+        },
+        true
+      )
+      if (!r.ok) {
+        const body = await r.json().catch(() => ({}))
+        throw new Error(body.error || body.message || 'Could not queue job')
+      }
       setText('')
       setGateway('')
       await load()
@@ -172,13 +208,17 @@ export default function Duet() {
   }
 
   const decide = async (c: Card, decision: 'approve' | 'deny') => {
-    const r = await fetch(`/api/duet/approvals/${c.id}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ decision, nonce: c.nonce }),
-    })
+    const r = await duetFetch(
+      `/api/duet/approvals/${c.id}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ decision, nonce: c.nonce }),
+      },
+      true
+    )
     const j = await r.json().catch(() => ({}))
-    if (!r.ok) setNote(j.message ?? 'Could not record the decision')
+    if (!r.ok) setNote(j.error || j.message || 'Could not record the decision')
     load()
   }
 

@@ -6,25 +6,50 @@ import { parsePolicy, profiles, type Profile } from '../utils/duet/profiles.js'
 import { gatewayModel } from '../utils/duet/gateway.js'
 import { listSkills, parseFrontmatter } from '../utils/agent_tools/maestro_skills.js'
 import { WATCHER_LABELS, WATCHER_NAMES, type WatcherName } from '../utils/duet/watchers.js'
+import {
+  checkOperatorToken,
+  denyUnlessOperator,
+  presentedOperatorToken,
+} from '../utils/fraymus_mirror/operator_auth.js'
+import { creationPath } from '../utils/open_creation/path.js'
+
+function denyUnlessHostOperator(ctx: HttpContext) {
+  if (creationPath() !== 'host') return null
+  return denyUnlessOperator(ctx)
+}
 
 /** Fraymus Ultimate (stage 5): the Duet thread, jobs, approvals and watchers. */
 export default class DuetController {
-  async summary({}: HttpContext) {
+  async summary(ctx: HttpContext) {
     const d = await duetService()
     const [unread, approvals] = await Promise.all([d.store.unread(), d.store.approvals()])
     const pending = Object.values(approvals).filter((a) => a.status === 'pending').length
     const [last] = await d.store.messages(1)
+    const host = creationPath() === 'host'
+    const operator = checkOperatorToken(
+      presentedOperatorToken((name) => ctx.request.header(name)),
+      process.env.FRAYMUS_MIRROR_ADMIN_TOKEN
+    ).ok
+    const showText = !host || operator
     return {
       enabled: (await KVStore.getValue('duet.enabled')) === true,
       unread,
       pendingApprovals: pending,
       last: last
-        ? { id: last.id, ts: last.ts, text: last.text.slice(0, 160), role: last.role }
+        ? {
+            id: last.id,
+            ts: last.ts,
+            role: last.role,
+            ...(showText ? { text: last.text.slice(0, 160) } : {}),
+          }
         : null,
     }
   }
 
-  async messages({ request }: HttpContext) {
+  async messages(ctx: HttpContext) {
+    const denied = denyUnlessHostOperator(ctx)
+    if (denied) return denied
+    const { request } = ctx
     const d = await duetService()
     const limit = Math.min(500, Math.max(1, Number(request.input('limit')) || 200))
     const [messages, approvals, jobs] = await Promise.all([
@@ -82,7 +107,10 @@ export default class DuetController {
     return { model, tools: Object.keys(kit.tools), skills }
   }
 
-  async post({ request, response }: HttpContext) {
+  async post(ctx: HttpContext) {
+    const denied = denyUnlessHostOperator(ctx)
+    if (denied) return denied
+    const { request, response } = ctx
     const text = String(request.input('text') ?? '').trim()
     if (!text) return response.badRequest({ message: 'text is required' })
     const policy = parsePolicy(
@@ -113,7 +141,10 @@ export default class DuetController {
     return { ok: true }
   }
 
-  async decide({ params, request, response }: HttpContext) {
+  async decide(ctx: HttpContext) {
+    const denied = denyUnlessHostOperator(ctx)
+    if (denied) return denied
+    const { params, request, response } = ctx
     const decision = request.input('decision')
     if (decision !== 'approve' && decision !== 'deny') {
       return response.badRequest({ message: 'decision must be approve or deny' })

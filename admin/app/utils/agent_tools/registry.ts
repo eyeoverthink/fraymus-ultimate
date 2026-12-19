@@ -20,6 +20,13 @@ import { runShell } from './run_shell.js'
 import { describeSandbox, workspaceGuide } from './sandbox_env.js'
 import { hardwareBridge, type BridgeDeps } from './hardware_bridge.js'
 import {
+  chatHostToolNames,
+  creationPath,
+  hostCreationHandlers,
+  hostPromptLines,
+  hostToolSchemas,
+} from '../open_creation/index.js'
+import {
   discoverMcp,
   loadMcpConfig,
   mcpToolHandlers,
@@ -256,7 +263,15 @@ export const AGENT_TOOL_SCHEMAS = [
 
 /** Stage 3: the schemas for exactly the tools offered in this chat. */
 export function agentToolSchemas(names: readonly string[]) {
-  return AGENT_TOOL_SCHEMAS.filter((s) => names.includes(s.function.name))
+  const host = new Map(hostToolSchemas().map((schema) => [schema.function.name, schema]))
+  const base = AGENT_TOOL_SCHEMAS.filter((schema) => names.includes(schema.function.name)).map(
+    (schema) => host.get(schema.function.name) ?? schema
+  )
+  const have = new Set(base.map((schema) => schema.function.name))
+  const extra = hostToolSchemas().filter(
+    (schema) => names.includes(schema.function.name) && !have.has(schema.function.name)
+  )
+  return [...base, ...extra]
 }
 
 export type AgentToolDeps = {
@@ -275,22 +290,30 @@ export type AgentToolDeps = {
   /** Stage 4: present only when the setting / env turns the tool on. */
   shell?: { image?: string; receiptsDir?: string }
   hardware?: BridgeDeps
+  /** Duet's approval gate is present. Plain chats leave this off and do not see grant-required tools. */
+  approvals?: boolean
+  /** Base64 images attached to this message. upload:1 is the first. */
+  uploads?: string[]
 }
 
 /** The tool names a chat gets with these dependencies. */
 export function availableToolNames(
   deps: Pick<
     AgentToolDeps,
-    'image' | 'speech' | 'vision' | 'video' | 'motion' | 'shell' | 'hardware'
+    'image' | 'speech' | 'vision' | 'video' | 'motion' | 'shell' | 'hardware' | 'approvals'
   >
-): AgentToolName[] {
+): string[] {
+  const host = creationPath() === 'host'
+  const hostNames = host ? chatHostToolNames(process.env, Boolean(deps.approvals)) : []
+  const hostCanDraw = hostNames.includes('generate_image')
   return [
     ...AGENT_TOOL_NAMES,
-    ...(deps.image ? (['generate_image'] as const) : []),
+    ...hostNames,
+    ...(!host && deps.image ? (['generate_image'] as const) : []),
     ...(deps.speech ? (['synthesize_audio'] as const) : []),
     ...(deps.vision ? (['analyze_image'] as const) : []),
-    ...(deps.video ? (['render_video'] as const) : []),
-    ...(deps.motion ? (['generate_video'] as const) : []),
+    ...(deps.video && (!host || hostCanDraw) ? (['render_video'] as const) : []),
+    ...(!host && deps.motion ? (['generate_video'] as const) : []),
     ...(deps.shell ? (['run_shell'] as const) : []),
     ...(deps.hardware ? (['hardware_bridge'] as const) : []),
   ]
@@ -321,7 +344,13 @@ export function buildAgentTools(deps: AgentToolDeps): Record<string, ToolHandler
         signal: ctx.signal,
       }),
   }
-  if (deps.image) {
+  if (creationPath() === 'host') {
+    Object.assign(
+      tools,
+      hostCreationHandlers(process.env, Boolean(deps.approvals), { uploads: deps.uploads ?? deps.vision?.uploads })
+    )
+  }
+  else if (deps.image) {
     const image = deps.image
     tools.generate_image = (args, ctx) => generateImage(args, { ...image, signal: ctx.signal })
   }
@@ -334,9 +363,11 @@ export function buildAgentTools(deps: AgentToolDeps): Record<string, ToolHandler
     const vision = deps.vision
     tools.analyze_image = (args, ctx) => analyzeImage(args, { ...vision, signal: ctx.signal })
   }
-  if (deps.video) tools.render_video = (args, ctx) => renderVideo(args, ctx.signal)
+  if (deps.video && (creationPath() !== 'host' || Boolean(tools.generate_image))) {
+    tools.render_video = (args, ctx) => renderVideo(args, ctx.signal)
+  }
   const motion = deps.motion
-  if (motion) tools.generate_video = (args, ctx) => generateVideo(args, motion, ctx.signal)
+  if (motion && creationPath() !== 'host') tools.generate_video = (args, ctx) => generateVideo(args, motion, ctx.signal)
   if (deps.shell) {
     const shell = deps.shell
     tools.run_shell = (args, ctx) =>
@@ -405,9 +436,13 @@ export function agentSystemPrompt(now: Date = new Date(), opts: PromptOptions = 
     lines.execute_python = `execute_python(code): runs Python 3 in the same sandbox (${describeSandbox()}); packages you installed into /work/tools/pylibs import normally. print() what you need.`
   lines.hardware_bridge =
     'hardware_bridge(action, ...): MQTT and serial. Call action "detect" first; report exactly what it finds, including "nothing present".'
+  if (creationPath() === 'host') Object.assign(lines, hostPromptLines())
   const mcpTools = opts.mcpTools ?? []
-  const notYet = ['clicking or filling in web pages']
-  if (!tools.includes('run_shell')) notYet.push('a shell')
+  const canClick = tools.some((name) =>
+    ['browser_act', 'computer_click', 'orca_browser_click', 'browser.click', 'computer.click'].includes(name)
+  )
+  const notYet = canClick ? [] : ['clicking or filling in web pages']
+  if (!tools.includes('run_shell') && !tools.includes('execute_shell')) notYet.push('a shell')
   if (!mcpTools.length) notYet.push('MCP tools')
   if (!tools.includes('hardware_bridge')) notYet.push('controlling hardware')
   const have = [

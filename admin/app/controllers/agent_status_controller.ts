@@ -11,6 +11,8 @@ import { mcpDiscovery } from '../utils/agent_tools/registry.js'
 import { menderStatus } from '../utils/agent_tools/mcp_client.js'
 import { detectHardware } from '../utils/agent_tools/hardware_bridge.js'
 import { receiptDir, verifyReceipts } from '../utils/agent_tools/run_shell.js'
+import { denyUnlessOperator } from '../utils/fraymus_mirror/operator_auth.js'
+import { creationPath } from '../utils/open_creation/path.js'
 
 const list = (v?: string) =>
   (v ?? '')
@@ -51,7 +53,12 @@ export default class AgentStatusController {
     }
   }
 
-  async shellReceipts({ request }: HttpContext) {
+  async shellReceipts(ctx: HttpContext) {
+    if (creationPath() === 'host') {
+      const denied = denyUnlessOperator(ctx)
+      if (denied) return denied
+    }
+    const { request } = ctx
     const limit = Math.min(200, Math.max(1, Number(request.input('limit')) || 20))
     let lines: string[] = []
     try {

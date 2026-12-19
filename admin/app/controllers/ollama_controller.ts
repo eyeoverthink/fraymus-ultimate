@@ -45,7 +45,6 @@ import {
   availableToolNames,
   buildAgentTools,
   type AgentToolDeps,
-  type AgentToolName,
 } from '../utils/agent_tools/registry.js'
 import { artifactMarkdown } from '../utils/agent_media.js'
 import type { ToolArtifact } from '../utils/agent_tools/agent_loop.js'
@@ -1091,7 +1090,7 @@ export default class OllamaController {
 
 /** Stage 3: what one chat's tool loop gets. */
 type AgentSetup = {
-  names: AgentToolName[]
+  names: string[]
   deps: ReturnType<typeof mediaTools> & Pick<AgentToolDeps, 'shell' | 'hardware'>
   mcp?: Awaited<ReturnType<typeof agentMcpSetup>>
   vision: 'direct' | 'helper' | 'none'

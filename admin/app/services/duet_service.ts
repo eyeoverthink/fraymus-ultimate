@@ -10,14 +10,16 @@ import path from 'node:path'
 import KVStore from '#models/kv_store'
 import { DockerService } from '#services/docker_service'
 import { OllamaService } from '#services/ollama_service'
+import { ContextWindowService } from '#services/context_window_service'
 import { RagService } from '#services/rag_service'
 import { LibrarySearchService } from '#services/library_search_service'
 import { readGpuLock } from '#services/gpu_lock'
 import { installedVisionModel, mediaTools } from '#services/agent_media_tools'
 import type { KVStoreKey } from '../../types/kv_store.js'
 import { RAG_DEFAULT_SCORE_THRESHOLD, RAG_DEFAULT_TOP_K } from '../../constants/ollama.js'
-import { parseContextOverrides } from '../utils/context_window.js'
 import { resolveMinFinalScore } from '../utils/rag_relevance.js'
+import { estimateTokens } from '../utils/token_estimate.js'
+import { creationPath } from '../utils/open_creation/path.js'
 import type { SandboxDocker } from '../utils/agent_tools/python_sandbox.js'
 import {
   agentMcpSetup,
@@ -67,8 +69,10 @@ export class DuetService {
   constructor(
     private ollama: OllamaService,
     private docker: DockerService,
-    private rag: RagService
+    private rag: RagService,
+    private windows: ContextWindowService
   ) {
+    const duetContextWindow = (model: string) => this.windows.windowFor(model)
     this.engine = new DuetEngine({
       store: this.store,
       setting: (key) => KVStore.getValue(key as KVStoreKey),
@@ -93,7 +97,7 @@ export class DuetService {
           thinkingCapable: true,
           // same window as the loaded model: a different num_ctx makes Ollama reload it, and a reload waits behind
           // every other client's requests on a shared Ollama (measured: >5 min queued vs 28 s)
-          numCtx: parseContextOverrides(process.env.NOMAD_CONTEXT_OVERRIDES)[model] ?? 8192,
+          numCtx: await duetContextWindow(model),
           numPredict: 300,
           temperature: 0.2,
         } as any)
@@ -107,7 +111,7 @@ export class DuetService {
         const topic = (await KVStore.getValue('duet.ntfyTopic')) as string | null
         return pushNotification(text, { url: process.env.NTFY_URL, topic })
       },
-      numCtx: (model) => parseContextOverrides(process.env.NOMAD_CONTEXT_OVERRIDES)[model] ?? 8192,
+      numCtx: (model) => duetContextWindow(model),
       log: (m) => logger.info(`[Duet] ${m}`),
     })
   }
@@ -180,9 +184,26 @@ export class DuetService {
         )
       )
     }
-    const names = availableToolNames(deps).filter(
+    deps.approvals = true
+    let names = availableToolNames(deps).filter(
       (name) => allowed(name) && (allowWeb || (name !== 'web_search' && name !== 'browse_url'))
     )
+    if (creationPath() === 'host' && !policy.gatewayModel) {
+      const numCtx = await this.windows.windowFor(model)
+      const budget = numCtx - Math.min(2048, Math.floor(numCtx / 4))
+      const fits = (kept: string[]) =>
+        estimateTokens(`${DUET_PREFACE}\n\n${agentSystemPrompt(new Date(), { tools: kept })}`) +
+          estimateTokens(JSON.stringify(agentToolSchemas(kept))) <=
+        budget
+      for (const drop of [
+        (name: string) => name.startsWith('emulator_'),
+        (name: string) => name.startsWith('browser_'),
+        (name: string) => name.startsWith('orca_browser_'),
+      ]) {
+        if (fits(names)) break
+        names = names.filter((name) => !drop(name))
+      }
+    }
     const all = buildAgentTools(deps)
     const tools = Object.fromEntries(names.map((n) => [n, all[n]]))
     for (const name of ['generate_image', 'analyze_image', 'generate_video']) {
@@ -350,7 +371,8 @@ export function duetService(): Promise<DuetService> {
     new DuetService(
       await app.container.make(OllamaService),
       await app.container.make(DockerService),
-      await app.container.make(RagService)
+      await app.container.make(RagService),
+      await app.container.make(ContextWindowService)
     ))()
   return instance
 }
