@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Call Fraymus Ouroboros creators. One JSON object on stdin, one on stdout."""
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -102,50 +103,105 @@ def guard_active_versions(root: Path) -> None:
             or ".." in Path(version).parts
         ):
             _reject_escape()
-        if isinstance(tool, str) and re.fullmatch(r"[a-z][a-z0-9_]{1,40}", tool):
-            guard_path(root, Path("REA") / "components" / tool / version / "component.json")
+        if not isinstance(tool, str) or not re.fullmatch(r"[a-z][a-z0-9_]{1,40}", tool):
+            _reject_escape()
+        guard_path(root, Path("REA") / "components" / tool / version / "component.json")
+
+
+def _unquote_git_path(entry: str) -> str:
+    """Decode a Git C-quoted path, or return the entry when it is not quoted."""
+    if not entry.startswith('"'):
+        if '"' in entry:
+            _reject_escape()
+        return entry
+    if len(entry) < 2 or not entry.endswith('"'):
+        _reject_escape()
+    body = entry[1:-1]
+    out = []
+    index = 0
+    escapes = {"a": "\a", "b": "\b", "f": "\f", "n": "\n", "r": "\r", "t": "\t", "v": "\v", "\\": "\\", '"': '"'}
+    while index < len(body):
+        char = body[index]
+        if char != "\\":
+            out.append(char)
+            index += 1
+            continue
+        index += 1
+        if index >= len(body):
+            _reject_escape()
+        nxt = body[index]
+        if nxt in escapes:
+            out.append(escapes[nxt])
+            index += 1
+            continue
+        if nxt in "01234567":
+            octal = nxt
+            index += 1
+            while index < len(body) and len(octal) < 3 and body[index] in "01234567":
+                octal += body[index]
+                index += 1
+            out.append(chr(int(octal, 8)))
+            continue
+        _reject_escape()
+    return "".join(out)
+
+
+def _guard_tree(root: Path, directory: Path) -> None:
+    """Refuse any Git metadata path, including a symlink, whose real location leaves the workspace."""
+    if not _inside(root, directory):
+        _reject_escape()
+    for dirpath, dirnames, filenames in os.walk(directory, followlinks=False):
+        base = Path(dirpath)
+        if not _inside(root, base):
+            _reject_escape()
+        for name in [*dirnames, *filenames]:
+            path = base / name
+            try:
+                path.lstat()
+            except OSError:
+                _reject_escape()
+            if not _inside(root, path):
+                _reject_escape()
+
+
+def _guard_alternates(root: Path, git_dir: Path) -> None:
+    objects = git_dir / "objects"
+    alternates = objects / "info" / "alternates"
+    try:
+        alternates.lstat()
+    except FileNotFoundError:
+        return
+    except NotADirectoryError:
+        return
+    except OSError:
+        _reject_escape()
+    if not _inside(root, alternates):
+        _reject_escape()
+    try:
+        text = alternates.read_text("utf8")
+    except OSError:
+        _reject_escape()
+    for line in text.splitlines():
+        entry = line.strip()
+        if not entry or entry.startswith("#"):
+            continue
+        decoded = _unquote_git_path(entry)
+        target = Path(decoded)
+        if not target.is_absolute():
+            target = objects / target
+        if not _inside(root, target):
+            _reject_escape()
 
 
 def _guard_object_store(root: Path, git_dir: Path) -> None:
-    objects = git_dir / "objects"
-    try:
-        objects.lstat()
-    except FileNotFoundError:
-        objects_present = False
-    except OSError:
-        _reject_escape()
-    else:
-        objects_present = True
-    if objects_present:
-        if not _inside(root, objects):
-            _reject_escape()
-        alternates = objects / "info" / "alternates"
-        try:
-            alternates.lstat()
-        except FileNotFoundError:
-            pass
-        except OSError:
-            _reject_escape()
-        else:
-            if not _inside(root, alternates):
-                _reject_escape()
-            try:
-                text = alternates.read_text("utf8")
-            except OSError:
-                _reject_escape()
-            for line in text.splitlines():
-                entry = line.strip()
-                if not entry or entry.startswith("#"):
-                    continue
-                target = Path(entry)
-                if not target.is_absolute():
-                    target = objects / target
-                if not _inside(root, target):
-                    _reject_escape()
+    _guard_tree(root, git_dir)
+    _guard_alternates(root, git_dir)
     commondir = git_dir / "commondir"
     try:
         commondir.lstat()
     except FileNotFoundError:
+        return
+    except NotADirectoryError:
         return
     except OSError:
         _reject_escape()
@@ -162,8 +218,10 @@ def _guard_object_store(root: Path, git_dir: Path) -> None:
         common = git_dir / common
     if not _inside(root, common):
         _reject_escape()
-    if common.resolve() != git_dir.resolve():
-        _guard_object_store(root, common.resolve())
+    resolved = common.resolve()
+    if resolved != git_dir.resolve():
+        _guard_tree(root, resolved)
+        _guard_alternates(root, resolved)
 
 
 def guard_task_git(root: Path, task: str) -> None:
@@ -172,7 +230,7 @@ def guard_task_git(root: Path, task: str) -> None:
     git_path = folder / ".git"
     try:
         git_path.lstat()
-    except FileNotFoundError:
+    except (FileNotFoundError, NotADirectoryError):
         return
     except OSError:
         _reject_escape()
