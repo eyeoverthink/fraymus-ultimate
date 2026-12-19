@@ -157,81 +157,125 @@ def _header_value(head: bytes, name: str) -> str | None:
     return None
 
 
-def _relay_chunked(upstream: socket.socket, client: socket.socket, buf: bytes) -> None:
+def _read_line(sock: socket.socket, buf: bytes, limit: int = 65536) -> tuple[bytes | None, bytes]:
+    while b"\r\n" not in buf:
+        chunk = sock.recv(4096)
+        if not chunk:
+            return None, buf
+        buf += chunk
+        if len(buf) > limit:
+            return None, buf
+    line, _, buf = buf.partition(b"\r\n")
+    return line, buf
+
+
+def _relay_chunked(upstream: socket.socket, client: socket.socket, buf: bytes) -> tuple[bytes, bool]:
+    """Forward chunks in bounded pieces. Return leftover bytes and whether the body was truncated."""
     while True:
-        while b"\r\n" not in buf:
-            chunk = upstream.recv(4096)
-            if not chunk:
-                if buf:
-                    client.sendall(buf)
-                return
-            buf += chunk
-        line, _, buf = buf.partition(b"\r\n")
+        line, buf = _read_line(upstream, buf)
+        if line is None:
+            if buf:
+                client.sendall(buf)
+            return b"", True
         client.sendall(line + b"\r\n")
         try:
             size = int(line.split(b";", 1)[0].strip() or b"0", 16)
         except ValueError:
-            return
+            return b"", True
+        if size < 0:
+            return b"", True
         if size == 0:
-            while b"\r\n\r\n" not in buf:
-                chunk = upstream.recv(4096)
-                if not chunk:
-                    client.sendall(buf)
-                    return
-                buf += chunk
-            trail, _, _rest = buf.partition(b"\r\n\r\n")
-            client.sendall(trail + b"\r\n\r\n")
-            return
-        need = size + 2
-        while len(buf) < need:
-            chunk = upstream.recv(65536)
-            if not chunk:
-                client.sendall(buf)
-                return
-            buf += chunk
-        client.sendall(buf[:need])
-        buf = buf[need:]
-
-
-def relay_response(upstream: socket.socket, client: socket.socket, method: str) -> None:
-    """Forward one HTTP response, then return. Keep-alive must not block the next request."""
-    blob = _recv_until(upstream, b"\r\n\r\n", 1024 * 1024)
-    marker = b"\r\n\r\n"
-    if marker not in blob:
-        if blob:
-            client.sendall(blob)
-        return
-    head, extra = blob.split(marker, 1)
-    client.sendall(head + marker)
-    if method.upper() == "HEAD":
-        return
-    status = head.split(b"\r\n", 1)[0].split(b" ")
-    code = int(status[1]) if len(status) > 1 and status[1].isdigit() else 0
-    if code < 200 or code in {204, 304}:
-        return
-    encoding = (_header_value(head, "transfer-encoding") or "").lower()
-    if "chunked" in encoding:
-        _relay_chunked(upstream, client, extra)
-        return
-    length = _header_value(head, "content-length")
-    if length is not None and length.isdigit():
-        total = int(length)
-        client.sendall(extra[:total])
-        remaining = total - len(extra)
+            while True:
+                if buf.startswith(b"\r\n"):
+                    client.sendall(b"\r\n")
+                    return buf[2:], False
+                trailer, buf = _read_line(upstream, buf)
+                if trailer is None:
+                    if buf:
+                        client.sendall(buf)
+                    return b"", True
+                client.sendall(trailer + b"\r\n")
+                if trailer == b"":
+                    return buf, False
+        remaining = size
         while remaining > 0:
+            if buf:
+                take = buf[:remaining]
+                client.sendall(take)
+                remaining -= len(take)
+                buf = buf[len(take):]
+                continue
             chunk = upstream.recv(min(65536, remaining))
+            if not chunk:
+                return b"", True
+            client.sendall(chunk)
+            remaining -= len(chunk)
+        while len(buf) < 2:
+            chunk = upstream.recv(2 - len(buf))
+            if not chunk:
+                if buf:
+                    client.sendall(buf)
+                return b"", True
+            buf += chunk
+        client.sendall(buf[:2])
+        buf = buf[2:]
+
+
+def _read_headers(upstream: socket.socket, pending: bytes) -> bytes:
+    data = pending
+    while b"\r\n\r\n" not in data:
+        chunk = upstream.recv(4096)
+        if not chunk:
+            break
+        data += chunk
+        if len(data) > 1024 * 1024:
+            break
+    return data
+
+
+def relay_response(upstream: socket.socket, client: socket.socket, method: str) -> bool:
+    """Forward responses until the final one. True means the client must be closed."""
+    pending = b""
+    while True:
+        blob = _read_headers(upstream, pending)
+        marker = b"\r\n\r\n"
+        if marker not in blob:
+            if blob:
+                client.sendall(blob)
+            return True
+        head, extra = blob.split(marker, 1)
+        client.sendall(head + marker)
+        status = head.split(b"\r\n", 1)[0].split(b" ")
+        code = int(status[1]) if len(status) > 1 and status[1].isdigit() else 0
+        if 100 <= code < 200 and code != 101:
+            pending = extra
+            continue
+        if method.upper() == "HEAD" or code in {204, 304} or code == 101:
+            return False
+        encoding = (_header_value(head, "transfer-encoding") or "").lower()
+        if "chunked" in encoding:
+            _rest, truncated = _relay_chunked(upstream, client, extra)
+            return truncated
+        length = _header_value(head, "content-length")
+        if length is not None and length.isdigit():
+            total = int(length)
+            client.sendall(extra[:total])
+            remaining = total - len(extra)
+            while remaining > 0:
+                chunk = upstream.recv(min(65536, remaining))
+                if not chunk:
+                    return True
+                client.sendall(chunk)
+                remaining -= len(chunk)
+            return False
+        if extra:
+            client.sendall(extra)
+        while True:
+            chunk = upstream.recv(65536)
             if not chunk:
                 break
             client.sendall(chunk)
-            remaining -= len(chunk)
-        return
-    if extra:
-        client.sendall(extra)
-    while True:
-        chunk = upstream.recv(65536)
-        if not chunk:
-            break
-        client.sendall(chunk)
+        return True
 
 
 class PinHandler(BaseHTTPRequestHandler):
@@ -284,7 +328,8 @@ class PinHandler(BaseHTTPRequestHandler):
             upstream.sendall(payload)
             if body:
                 upstream.sendall(body)
-            relay_response(upstream, self.connection, self.command)
+            if relay_response(upstream, self.connection, self.command):
+                self.close_connection = True
         except OSError:
             self.send_error(502, "unreachable")
         finally:

@@ -61,10 +61,154 @@ def _contained_dir(path: Path) -> bool:
         return False
 
 
+def _inside(root: Path, candidate: Path) -> bool:
+    try:
+        candidate.resolve().relative_to(root.resolve())
+        return True
+    except (OSError, ValueError):
+        return False
+
+
+def _reject_escape() -> None:
+    raise ValueError("Path escapes the creation workspace")
+
+
+def guard_active_versions(root: Path) -> None:
+    """Refuse a registry active version that would make component_dir leave the workspace."""
+    registry = root / "REA" / "registry.json"
+    try:
+        real = registry.resolve(strict=True)
+    except FileNotFoundError:
+        return
+    except OSError:
+        _reject_escape()
+    if not _inside(root, real) or not real.is_file():
+        return
+    try:
+        data = json.loads(real.read_text("utf8"))
+    except (OSError, json.JSONDecodeError):
+        return
+    if not isinstance(data, dict):
+        return
+    for tool, meta in data.items():
+        if not isinstance(meta, dict) or meta.get("active") is None:
+            continue
+        version = meta.get("active")
+        if (
+            not isinstance(version, str)
+            or not version
+            or Path(version).is_absolute()
+            or ".." in version
+            or ".." in Path(version).parts
+        ):
+            _reject_escape()
+        if isinstance(tool, str) and re.fullmatch(r"[a-z][a-z0-9_]{1,40}", tool):
+            guard_path(root, Path("REA") / "components" / tool / version / "component.json")
+
+
+def _guard_object_store(root: Path, git_dir: Path) -> None:
+    objects = git_dir / "objects"
+    try:
+        objects.lstat()
+    except FileNotFoundError:
+        objects_present = False
+    except OSError:
+        _reject_escape()
+    else:
+        objects_present = True
+    if objects_present:
+        if not _inside(root, objects):
+            _reject_escape()
+        alternates = objects / "info" / "alternates"
+        try:
+            alternates.lstat()
+        except FileNotFoundError:
+            pass
+        except OSError:
+            _reject_escape()
+        else:
+            if not _inside(root, alternates):
+                _reject_escape()
+            try:
+                text = alternates.read_text("utf8")
+            except OSError:
+                _reject_escape()
+            for line in text.splitlines():
+                entry = line.strip()
+                if not entry or entry.startswith("#"):
+                    continue
+                target = Path(entry)
+                if not target.is_absolute():
+                    target = objects / target
+                if not _inside(root, target):
+                    _reject_escape()
+    commondir = git_dir / "commondir"
+    try:
+        commondir.lstat()
+    except FileNotFoundError:
+        return
+    except OSError:
+        _reject_escape()
+    if not _inside(root, commondir):
+        _reject_escape()
+    try:
+        raw = commondir.read_text("utf8").strip()
+    except OSError:
+        _reject_escape()
+    if not raw:
+        return
+    common = Path(raw)
+    if not common.is_absolute():
+        common = git_dir / common
+    if not _inside(root, common):
+        _reject_escape()
+    if common.resolve() != git_dir.resolve():
+        _guard_object_store(root, common.resolve())
+
+
+def guard_task_git(root: Path, task: str) -> None:
+    """Refuse a task whose Git directory or object store writes outside the workspace."""
+    folder = root / "tasks" / task
+    git_path = folder / ".git"
+    try:
+        git_path.lstat()
+    except FileNotFoundError:
+        return
+    except OSError:
+        _reject_escape()
+    guard_path(root, Path("tasks") / task / ".git")
+    if git_path.is_symlink() or git_path.is_dir():
+        git_dir = git_path.resolve()
+    elif git_path.is_file():
+        try:
+            text = git_path.read_text("utf8")[:4096]
+        except OSError:
+            _reject_escape()
+        git_dir = None
+        for line in text.splitlines():
+            if line.lower().startswith("gitdir:"):
+                raw = line.split(":", 1)[1].strip()
+                if not raw:
+                    _reject_escape()
+                git_dir = Path(raw)
+                if not git_dir.is_absolute():
+                    git_dir = folder / git_dir
+                break
+        if git_dir is None:
+            _reject_escape()
+    else:
+        _reject_escape()
+    if not _inside(root, git_dir):
+        _reject_escape()
+    _guard_object_store(root, git_dir.resolve())
+
+
 def guard_recipes(root: Path, name: str | None) -> None:
     guard_path(root, "REA")
     guard_path(root, Path("REA") / "components")
     guard_path(root, Path("REA") / "registry.json")
+    guard_path(root, Path("REA") / "registry.tmp")
+    guard_active_versions(root)
     components = root / "REA" / "components"
     names: list[str] = []
     if name and re.fullmatch(r"[a-z][a-z0-9_]{1,40}", name):
@@ -94,9 +238,11 @@ def guard_creator(root: Path, args: dict) -> None:
         for child in tasks.iterdir():
             if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", child.name):
                 guard_path(root, Path("tasks") / child.name)
+                guard_task_git(root, child.name)
     task = args.get("task")
     if isinstance(task, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", task):
         guard_path(root, Path("tasks") / task)
+        guard_task_git(root, task)
         rel = args.get("path")
         if isinstance(rel, str) and rel and not Path(rel).is_absolute() and ".." not in Path(rel).parts:
             guard_path(root, Path("tasks") / task / rel)
