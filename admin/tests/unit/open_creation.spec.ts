@@ -365,6 +365,25 @@ test('published schemas include drag endpoints, wait filters, and a source image
   assert.ok(permissions.properties.id)
   const video = schemas.get('generate_video') as { properties: Record<string, unknown> }
   assert.ok(video.properties.image)
+  assert.equal((schemas.get('computer_click') as { properties: Record<string, unknown> }).properties.direction, undefined)
+  assert.equal((schemas.get('generate_image') as { properties: Record<string, unknown> }).properties.image, undefined)
+})
+
+test('host tool schemas fit in the default Duet prompt budget', async () => {
+  const { estimateTokens } = await import('../../app/utils/token_estimate.js')
+  const schemas = hostToolSchemas({ FRAYMUS_IN_CONTAINER: '0' })
+  assert.ok(estimateTokens(JSON.stringify(schemas)) < 6144)
+  const { agentSystemPrompt, availableToolNames, agentToolSchemas } = await import('../../app/utils/agent_tools/registry.js')
+  const previous = process.env.FRAYMUS_IN_CONTAINER
+  process.env.FRAYMUS_IN_CONTAINER = '0'
+  try {
+    const names = availableToolNames({ approvals: true, video: true })
+    const total = estimateTokens(agentSystemPrompt(new Date(), { tools: names })) + estimateTokens(JSON.stringify(agentToolSchemas(names)))
+    assert.ok(total < 14336)
+  } finally {
+    if (previous === undefined) delete process.env.FRAYMUS_IN_CONTAINER
+    else process.env.FRAYMUS_IN_CONTAINER = previous
+  }
 })
 
 test('an already aborted host call does not spawn', async () => {
@@ -633,6 +652,13 @@ test('the host runner rejects a null request and stages media on the host', asyn
     assert.equal(media.code, 0)
     assert.equal(media.stdout, '')
     assert.equal(Buffer.from(media.media.data, 'base64').toString(), 'png-bytes')
+    const linked = await ask({
+      token,
+      command: '/bin/sh',
+      args: ['-c', 'printf secret > secret.txt; ln -s secret.txt out.png'],
+      media: { kind: 'image' },
+    })
+    assert.equal(linked.media, undefined)
   } finally {
     runner.kill('SIGTERM')
   }

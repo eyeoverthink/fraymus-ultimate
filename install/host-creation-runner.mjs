@@ -9,11 +9,12 @@
  * and /bin/sh, and it spawns them in this process's environment.
  */
 import { timingSafeEqual } from 'node:crypto'
-import { chmod, lstat, mkdtemp, readdir, readFile, rm, unlink, writeFile } from 'node:fs/promises'
+import { constants } from 'node:fs'
+import { chmod, lstat, mkdtemp, open, readdir, realpath, rm, unlink, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { spawn } from 'node:child_process'
 import { homedir, tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, isAbsolute, join, resolve, sep } from 'node:path'
 
 const socketPath = process.argv[2]
 const token = process.env.FRAYMUS_HOST_TOKEN ?? ''
@@ -32,6 +33,8 @@ const MEDIA_EXT = {
   webp: { ext: 'webp', kind: 'image' },
   mp4: { ext: 'mp4', kind: 'video' },
 }
+const MEDIA_PATH = /(?:^|["'(\s])((?:\/|[A-Za-z]:[\\/])[^\s"'`)<>]+?\.(?:png|jpe?g|webp|mp4))/gi
+const MEDIA_FILE = /\.(?:png|jpe?g|webp|mp4)$/i
 
 function reply(socket, payload) {
   if (!socket.writableEnded) socket.end(`${JSON.stringify(payload)}\n`)
@@ -55,7 +58,6 @@ function childEnv(incoming) {
   const source = incoming && typeof incoming === 'object' && !Array.isArray(incoming) ? incoming : {}
   for (const key of ENV_KEYS) {
     if (typeof source[key] !== 'string' || hasNul(source[key])) continue
-    if (key === 'DISPLAY' && source[key] === '') continue
     env[key] = source[key]
   }
   return env
@@ -73,43 +75,139 @@ function codexGeneratedImages(env) {
   return join(home, 'generated_images')
 }
 
-async function newestMedia(dirs, kind, startedAt) {
-  const found = []
-  for (const dir of dirs) {
-    let names = []
+function absoluteMediaPath(value) {
+  const trimmed = String(value ?? '').trim()
+  if (!trimmed || trimmed.includes('\n') || trimmed.includes('\0')) return null
+  if (!(trimmed.startsWith('/') || /^[A-Za-z]:[\\/]/.test(trimmed))) return null
+  if (!MEDIA_FILE.test(trimmed)) return null
+  return trimmed
+}
+
+function mediaRefsFromText(text) {
+  const found = new Set()
+  for (const match of String(text ?? '').matchAll(MEDIA_PATH)) found.add(match[1])
+  for (const document of [text, ...String(text ?? '').split(/\r?\n/)]) {
+    const trimmed = String(document ?? '').trim()
+    if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) continue
     try {
-      names = await readdir(dir)
-    } catch {
-      continue
-    }
-    for (const name of names) {
-      if (name === 'source.png' || name === 'prompt.txt') continue
-      const spec = MEDIA_EXT[name.split('.').pop()?.toLowerCase() ?? '']
-      if (!spec || spec.kind !== kind) continue
-      const file = join(dir, name)
-      try {
-        const info = await lstat(file)
-        if (info.isSymbolicLink() || !info.isFile() || info.size === 0 || info.size > 40_000_000) continue
-        if (info.mtimeMs + 1000 < startedAt) continue
-        found.push({ file, spec, mtime: info.mtimeMs })
-      } catch {
-        /* skip unreadable entries */
+      const walk = (value, depth = 0) => {
+        if (depth > 8) return
+        if (typeof value === 'string') {
+          const whole = absoluteMediaPath(value)
+          if (whole) found.add(whole)
+          else for (const match of value.matchAll(MEDIA_PATH)) found.add(match[1])
+        } else if (Array.isArray(value)) for (const item of value) walk(item, depth + 1)
+        else if (value && typeof value === 'object') for (const item of Object.values(value)) walk(item, depth + 1)
       }
+      walk(JSON.parse(trimmed))
+    } catch {
+      /* not a JSON document */
     }
+  }
+  return [...found]
+}
+
+async function listFiles(dir) {
+  const out = []
+  let entries = []
+  try {
+    entries = await readdir(dir, { withFileTypes: true })
+  } catch {
+    return out
+  }
+  for (const entry of entries) {
+    const file = join(dir, entry.name)
+    if (entry.isDirectory()) out.push(...(await listFiles(file)))
+    else out.push(file)
+  }
+  return out
+}
+
+async function snapshotDir(dir) {
+  const seen = new Map()
+  for (const file of await listFiles(dir)) {
+    try {
+      const info = await lstat(file)
+      if (info.isFile()) seen.set(resolve(file), info.mtimeMs)
+    } catch {
+      /* skip */
+    }
+  }
+  return seen
+}
+
+async function readMediaFile(file, roots, startedAt, before) {
+  const spec = MEDIA_EXT[file.split('.').pop()?.toLowerCase() ?? '']
+  if (!spec || !isAbsolute(file)) return null
+  const resolved = resolve(file)
+  if (resolved.endsWith(`${sep}source.png`) || resolved.endsWith(`${sep}prompt.txt`) || resolved.endsWith(`${sep}.turn-start`)) return null
+  let parentReal
+  try {
+    parentReal = await realpath(dirname(resolved))
+  } catch {
+    return null
+  }
+  const allowed = []
+  for (const root of roots) {
+    try {
+      allowed.push(await realpath(root))
+    } catch {
+      /* root is not there */
+    }
+  }
+  if (!allowed.some((root) => parentReal === root || parentReal.startsWith(`${root}${sep}`))) return null
+  let handle
+  try {
+    handle = await open(resolved, constants.O_RDONLY | (constants.O_NOFOLLOW || 0))
+  } catch {
+    return null
+  }
+  try {
+    const info = await handle.stat()
+    if (!info.isFile() || info.size === 0 || info.size > 40_000_000) return null
+    const previous = before.get(resolved)
+    if (previous !== undefined && info.mtimeMs <= previous) return null
+    if (previous === undefined && info.mtimeMs < startedAt) return null
+    return { ext: spec.ext, kind: spec.kind, data: (await handle.readFile()).toString('base64'), mtime: info.mtimeMs }
+  } finally {
+    await handle.close()
+  }
+}
+
+async function publishTurnMedia(stage, kind, startedAt, before, text, env) {
+  const roots = [stage, tmpdir(), codexGeneratedImages(env)].filter(Boolean)
+  const candidates = []
+  const seen = new Set()
+  const add = (file) => {
+    if (!file || seen.has(file)) return
+    seen.add(file)
+    candidates.push(file)
+  }
+  for (const file of await listFiles(stage)) add(file)
+  for (const file of await listFiles(codexGeneratedImages(env))) {
+    if (!before.has(resolve(file))) add(file)
+  }
+  for (const file of mediaRefsFromText(text)) add(file)
+  const found = []
+  for (const file of candidates) {
+    const read = await readMediaFile(file, roots, startedAt, before)
+    if (read && read.kind === kind) found.push(read)
   }
   found.sort((a, b) => b.mtime - a.mtime)
   const pick = found[0]
-  if (!pick) return null
-  const bytes = await readFile(pick.file)
-  return { ext: pick.spec.ext, data: bytes.toString('base64') }
+  return pick ? { ext: pick.ext, data: pick.data } : null
 }
 
 await unlink(socketPath).catch(() => {})
 
 const server = createServer((socket) => {
   socket.setEncoding('utf8')
+  socket.closedByPeer = false
   socket.on('error', () => {
     /* EPIPE or ECONNRESET stays on this connection */
+  })
+  socket.on('close', () => {
+    socket.closedByPeer = true
   })
   let buf = ''
   let started = false
@@ -160,9 +258,13 @@ async function handleRequest(socket, line) {
   let cwd = typeof request.cwd === 'string' && request.cwd.startsWith('/') && !hasNul(request.cwd) ? request.cwd : undefined
   let stage = null
   const media = request.media && typeof request.media === 'object' && !Array.isArray(request.media) ? request.media : null
-  const startedAt = Date.now()
+  const before = await snapshotDir(codexGeneratedImages(env))
+  let startedAt = Date.now()
   if (media) {
     stage = await mkdtemp(join(tmpdir(), 'fraymus-host-'))
+    const marker = join(stage, '.turn-start')
+    await writeFile(marker, '')
+    startedAt = (await lstat(marker)).mtimeMs
     const clientCwd = cwd
     cwd = stage
     for (let i = 0; i < args.length; i++) args[i] = rewriteArg(args[i], clientCwd, stage)
@@ -172,6 +274,10 @@ async function handleRequest(socket, line) {
     if (typeof media.prompt === 'string' && media.prompt) {
       await writeFile(join(stage, 'prompt.txt'), media.prompt, 'utf8')
     }
+  }
+  if (socket.closedByPeer || socket.destroyed) {
+    if (stage) await rm(stage, { recursive: true, force: true }).catch(() => {})
+    return
   }
   let child
   try {
@@ -187,6 +293,7 @@ async function handleRequest(socket, line) {
     reply(socket, { code: null, stdout: '', stderr: error instanceof Error ? error.message : String(error) })
     return
   }
+  const childPid = child.pid
   if (request.stdin && child.stdin) {
     child.stdin.on('error', () => {})
     child.stdin.end(String(request.stdin))
@@ -206,11 +313,12 @@ async function handleRequest(socket, line) {
     stderr = cap(stderr, piece, 64_000)
   })
   let finished = false
+  let cancelled = false
   let killTimer
-  const stop = (signal) => {
-    if (finished || !child.pid) return
+  const stopGroup = (signal) => {
+    if (!childPid) return
     try {
-      process.kill(-child.pid, signal)
+      process.kill(-childPid, signal)
     } catch {
       try {
         child.kill(signal)
@@ -220,26 +328,33 @@ async function handleRequest(socket, line) {
     }
   }
   const onClose = () => {
-    if (finished) return
-    stop('SIGTERM')
-    killTimer = setTimeout(() => stop('SIGKILL'), 1000)
+    cancelled = true
+    if (finished) {
+      stopGroup('SIGKILL')
+      return
+    }
+    stopGroup('SIGTERM')
+    killTimer = setTimeout(() => stopGroup('SIGKILL'), 1000)
     killTimer.unref?.()
   }
   socket.on('close', onClose)
+  if (socket.closedByPeer || socket.destroyed) onClose()
   child.on('error', (error) => {
     finished = true
     if (killTimer) clearTimeout(killTimer)
+    if (cancelled) stopGroup('SIGKILL')
     if (stage) void rm(stage, { recursive: true, force: true })
     reply(socket, { code: null, stdout, stderr: error.message })
   })
   child.on('close', (code) => {
     finished = true
+    if (cancelled) stopGroup('SIGKILL')
     if (killTimer) clearTimeout(killTimer)
     void (async () => {
       let published = null
       try {
         if (stage && media && (media.kind === 'image' || media.kind === 'video')) {
-          published = await newestMedia([stage, codexGeneratedImages(env)], media.kind, startedAt)
+          published = await publishTurnMedia(stage, media.kind, startedAt, before, `${stdout}\n${stderr}`, env)
         }
       } catch {
         published = null

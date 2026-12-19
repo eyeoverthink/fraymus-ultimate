@@ -17,6 +17,7 @@ import { installedVisionModel, mediaTools } from '#services/agent_media_tools'
 import type { KVStoreKey } from '../../types/kv_store.js'
 import { RAG_DEFAULT_SCORE_THRESHOLD, RAG_DEFAULT_TOP_K } from '../../constants/ollama.js'
 import { parseContextOverrides } from '../utils/context_window.js'
+import { creationPath } from '../utils/open_creation/path.js'
 import { resolveMinFinalScore } from '../utils/rag_relevance.js'
 import type { SandboxDocker } from '../utils/agent_tools/python_sandbox.js'
 import {
@@ -44,6 +45,12 @@ import { pushNotification } from '../utils/duet/notify.js'
 import type { WatchDeps } from '../utils/duet/watchers.js'
 
 const TICK_MS = Number(process.env.DUET_TICK_MS) || 30_000
+
+function duetContextWindow(model: string): number {
+  const override = parseContextOverrides(process.env.NOMAD_CONTEXT_OVERRIDES)[model]
+  if (override) return override
+  return creationPath() === 'host' ? 16384 : 8192
+}
 
 const DUET_PREFACE = [
   'You are Duet, the background side of this offline assistant. You work in an ongoing thread with the user and run',
@@ -93,7 +100,7 @@ export class DuetService {
           thinkingCapable: true,
           // same window as the loaded model: a different num_ctx makes Ollama reload it, and a reload waits behind
           // every other client's requests on a shared Ollama (measured: >5 min queued vs 28 s)
-          numCtx: parseContextOverrides(process.env.NOMAD_CONTEXT_OVERRIDES)[model] ?? 8192,
+          numCtx: duetContextWindow(model),
           numPredict: 300,
           temperature: 0.2,
         } as any)
@@ -107,7 +114,7 @@ export class DuetService {
         const topic = (await KVStore.getValue('duet.ntfyTopic')) as string | null
         return pushNotification(text, { url: process.env.NTFY_URL, topic })
       },
-      numCtx: (model) => parseContextOverrides(process.env.NOMAD_CONTEXT_OVERRIDES)[model] ?? 8192,
+      numCtx: (model) => duetContextWindow(model),
       log: (m) => logger.info(`[Duet] ${m}`),
     })
   }

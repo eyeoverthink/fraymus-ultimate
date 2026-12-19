@@ -6,7 +6,11 @@ import { parsePolicy, profiles, type Profile } from '../utils/duet/profiles.js'
 import { gatewayModel } from '../utils/duet/gateway.js'
 import { listSkills, parseFrontmatter } from '../utils/agent_tools/maestro_skills.js'
 import { WATCHER_LABELS, WATCHER_NAMES, type WatcherName } from '../utils/duet/watchers.js'
-import { denyUnlessOperator } from '../utils/fraymus_mirror/operator_auth.js'
+import {
+  checkOperatorToken,
+  denyUnlessOperator,
+  presentedOperatorToken,
+} from '../utils/fraymus_mirror/operator_auth.js'
 import { creationPath } from '../utils/open_creation/path.js'
 
 function denyUnlessHostOperator(ctx: HttpContext) {
@@ -16,17 +20,28 @@ function denyUnlessHostOperator(ctx: HttpContext) {
 
 /** Fraymus Ultimate (stage 5): the Duet thread, jobs, approvals and watchers. */
 export default class DuetController {
-  async summary({}: HttpContext) {
+  async summary(ctx: HttpContext) {
     const d = await duetService()
     const [unread, approvals] = await Promise.all([d.store.unread(), d.store.approvals()])
     const pending = Object.values(approvals).filter((a) => a.status === 'pending').length
     const [last] = await d.store.messages(1)
+    const host = creationPath() === 'host'
+    const operator = checkOperatorToken(
+      presentedOperatorToken((name) => ctx.request.header(name)),
+      process.env.FRAYMUS_MIRROR_ADMIN_TOKEN
+    ).ok
+    const showText = !host || operator
     return {
       enabled: (await KVStore.getValue('duet.enabled')) === true,
       unread,
       pendingApprovals: pending,
       last: last
-        ? { id: last.id, ts: last.ts, text: last.text.slice(0, 160), role: last.role }
+        ? {
+            id: last.id,
+            ts: last.ts,
+            role: last.role,
+            ...(showText ? { text: last.text.slice(0, 160) } : {}),
+          }
         : null,
     }
   }

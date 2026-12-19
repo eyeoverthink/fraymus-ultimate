@@ -351,11 +351,11 @@ async function readInsideRoots(
   const spec = MEDIA_EXT[file.split('.').pop()?.toLowerCase() ?? '']
   if (!spec || !isAbsolute(file)) return null
   const resolved = resolve(file)
-  if (resolved.endsWith(`${sep}source.png`) || resolved.endsWith(`${sep}prompt.txt`)) return null
+  if (resolved.endsWith(`${sep}source.png`) || resolved.endsWith(`${sep}prompt.txt`) || resolved.endsWith(`${sep}.turn-start`)) return null
   try {
     const link = await lstat(resolved)
     if (link.isSymbolicLink() || !link.isFile()) return null
-    if (link.mtimeMs + 1000 < startedAt) return null
+    if (link.mtimeMs < startedAt) return null
   } catch {
     return null
   }
@@ -384,11 +384,22 @@ async function readInsideRoots(
   try {
     const info = await handle.stat()
     if (!info.isFile() || info.size === 0 || info.size > 40_000_000) return null
-    if (info.mtimeMs + 1000 < startedAt) return null
+    if (info.mtimeMs < startedAt) return null
     return { bytes: Buffer.from(await handle.readFile()), spec }
   } finally {
     await handle.close()
   }
+}
+
+async function listFiles(dir: string): Promise<string[]> {
+  const out: string[] = []
+  const entries = await readdir(dir, { withFileTypes: true }).catch(() => [])
+  for (const entry of entries) {
+    const file = join(dir, entry.name)
+    if (entry.isDirectory()) out.push(...(await listFiles(file)))
+    else out.push(file)
+  }
+  return out
 }
 
 async function publishSpawnedMedia(
@@ -408,7 +419,7 @@ async function publishSpawnedMedia(
     candidates.push(file)
   }
   if (opts.cwd) {
-    for (const name of await readdir(opts.cwd).catch(() => [] as string[])) add(join(opts.cwd, name))
+    for (const file of await listFiles(opts.cwd)) add(file)
   }
   for (const file of mediaRefsFromText(text)) add(file)
   for (const file of candidates) {
@@ -611,8 +622,13 @@ export async function runHostPlan(plan: HostPlan, runtime: HostRuntime = {}): Pr
   const spawnImpl = runtime.spawn ?? spawnFor(env)
   const socketMedia = mediaTurn(plan) && !runtime.spawn && hostSpawnMode(env) === 'socket'
   const outputDir = mediaTurn(plan) && !socketMedia ? await mkdtemp(join(tmpdir(), 'fraymus-host-')) : undefined
-  const startedAt = Date.now()
+  let startedAt = Date.now()
   try {
+    if (outputDir) {
+      const marker = join(outputDir, '.turn-start')
+      await writeFile(marker, '')
+      startedAt = (await lstat(marker)).mtimeMs
+    }
     if (outputDir && plan.sourceImage) await materializeSource(plan.sourceImage, outputDir, runtime.uploads)
     const stageCwd = socketMedia ? '/fraymus-host-turn' : outputDir
     const prepared = await prepareCall(plan, stageCwd, !socketMedia)
