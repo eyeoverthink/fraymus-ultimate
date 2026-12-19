@@ -12,6 +12,7 @@ import {
   availableToolNames,
   buildAgentTools,
 } from '../../app/utils/agent_tools/registry.js'
+import { defaultHostToolNames } from '../../app/utils/open_creation/index.js'
 
 test('schemas, handlers and names agree; media tools are added only when their service is configured', () => {
   assert.deepEqual(
@@ -26,8 +27,11 @@ test('schemas, handlers and names agree; media tools are added only when their s
     AGENT_TOOL_SCHEMAS.map((s) => s.function.name),
     [...AGENT_TOOL_NAMES, ...MEDIA_TOOL_NAMES, 'run_shell', 'hardware_bridge']
   )
-  assert.deepEqual(Object.keys(buildAgentTools({ docker: null })), [...AGENT_TOOL_NAMES])
-  assert.deepEqual(availableToolNames({}), [...AGENT_TOOL_NAMES])
+  assert.deepEqual(
+    Object.keys(buildAgentTools({ docker: null })).sort(),
+    [...AGENT_TOOL_NAMES, ...defaultHostToolNames()].sort()
+  )
+  assert.deepEqual(availableToolNames({}), [...AGENT_TOOL_NAMES, ...defaultHostToolNames()])
   const all = {
     docker: null,
     image: { save: async () => ({ url: 'x' }) },
@@ -36,10 +40,16 @@ test('schemas, handlers and names agree; media tools are added only when their s
     video: true,
     motion: { baseUrl: 'http://comfy', workflowFile: 'graph.json' },
   } as any
-  assert.deepEqual(availableToolNames(all), [...AGENT_TOOL_NAMES, ...MEDIA_TOOL_NAMES])
+  assert.deepEqual(availableToolNames(all), [
+    ...AGENT_TOOL_NAMES,
+    ...defaultHostToolNames(),
+    'synthesize_audio',
+    'analyze_image',
+    'render_video',
+  ])
   assert.deepEqual(
     Object.keys(buildAgentTools(all)).sort(),
-    [...AGENT_TOOL_NAMES, ...MEDIA_TOOL_NAMES].sort()
+    [...AGENT_TOOL_NAMES, ...defaultHostToolNames(), 'synthesize_audio', 'analyze_image', 'render_video'].sort()
   )
   assert.deepEqual(
     agentToolSchemas(['web_search', 'generate_image']).map((s) => s.function.name),

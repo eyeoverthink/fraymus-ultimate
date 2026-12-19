@@ -10,6 +10,7 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import type { ToolHandler } from '../agent_tools/agent_loop.js'
 import { appendReceipt } from '../agent_tools/run_shell.js'
+import { withApprovedHostCall } from '../open_creation/grant.js'
 import { classifyToolCall } from './risk.js'
 import { DuetStore, newId, type DuetApproval } from './store.js'
 
@@ -185,7 +186,7 @@ export function gateTools(
           continue
         }
         if (cur && cur.status !== 'pending') {
-          if (cur.status === 'approved' && cur.decidedBy === 'user') return invoke()
+          if (cur.status === 'approved' && cur.decidedBy === 'user') return withApprovedHostCall(invoke)
           return {
             ok: false,
             content: JSON.stringify({

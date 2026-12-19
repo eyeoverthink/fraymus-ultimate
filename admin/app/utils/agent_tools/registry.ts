@@ -20,6 +20,13 @@ import { runShell } from './run_shell.js'
 import { describeSandbox, workspaceGuide } from './sandbox_env.js'
 import { hardwareBridge, type BridgeDeps } from './hardware_bridge.js'
 import {
+  creationPath,
+  defaultHostToolNames,
+  hostCreationHandlers,
+  hostPromptLines,
+  hostToolSchemas,
+} from '../open_creation/index.js'
+import {
   discoverMcp,
   loadMcpConfig,
   mcpToolHandlers,
@@ -256,7 +263,15 @@ export const AGENT_TOOL_SCHEMAS = [
 
 /** Stage 3: the schemas for exactly the tools offered in this chat. */
 export function agentToolSchemas(names: readonly string[]) {
-  return AGENT_TOOL_SCHEMAS.filter((s) => names.includes(s.function.name))
+  const host = new Map(hostToolSchemas().map((schema) => [schema.function.name, schema]))
+  const base = AGENT_TOOL_SCHEMAS.filter((schema) => names.includes(schema.function.name)).map(
+    (schema) => host.get(schema.function.name) ?? schema
+  )
+  const have = new Set(base.map((schema) => schema.function.name))
+  const extra = hostToolSchemas().filter(
+    (schema) => names.includes(schema.function.name) && !have.has(schema.function.name)
+  )
+  return [...base, ...extra]
 }
 
 export type AgentToolDeps = {
@@ -283,14 +298,16 @@ export function availableToolNames(
     AgentToolDeps,
     'image' | 'speech' | 'vision' | 'video' | 'motion' | 'shell' | 'hardware'
   >
-): AgentToolName[] {
+): string[] {
+  const host = creationPath() === 'host'
   return [
     ...AGENT_TOOL_NAMES,
-    ...(deps.image ? (['generate_image'] as const) : []),
+    ...(host ? defaultHostToolNames() : []),
+    ...(!host && deps.image ? (['generate_image'] as const) : []),
     ...(deps.speech ? (['synthesize_audio'] as const) : []),
     ...(deps.vision ? (['analyze_image'] as const) : []),
     ...(deps.video ? (['render_video'] as const) : []),
-    ...(deps.motion ? (['generate_video'] as const) : []),
+    ...(!host && deps.motion ? (['generate_video'] as const) : []),
     ...(deps.shell ? (['run_shell'] as const) : []),
     ...(deps.hardware ? (['hardware_bridge'] as const) : []),
   ]
@@ -321,7 +338,8 @@ export function buildAgentTools(deps: AgentToolDeps): Record<string, ToolHandler
         signal: ctx.signal,
       }),
   }
-  if (deps.image) {
+  if (creationPath() === 'host') Object.assign(tools, hostCreationHandlers())
+  else if (deps.image) {
     const image = deps.image
     tools.generate_image = (args, ctx) => generateImage(args, { ...image, signal: ctx.signal })
   }
@@ -336,7 +354,7 @@ export function buildAgentTools(deps: AgentToolDeps): Record<string, ToolHandler
   }
   if (deps.video) tools.render_video = (args, ctx) => renderVideo(args, ctx.signal)
   const motion = deps.motion
-  if (motion) tools.generate_video = (args, ctx) => generateVideo(args, motion, ctx.signal)
+  if (motion && creationPath() !== 'host') tools.generate_video = (args, ctx) => generateVideo(args, motion, ctx.signal)
   if (deps.shell) {
     const shell = deps.shell
     tools.run_shell = (args, ctx) =>
@@ -405,6 +423,7 @@ export function agentSystemPrompt(now: Date = new Date(), opts: PromptOptions = 
     lines.execute_python = `execute_python(code): runs Python 3 in the same sandbox (${describeSandbox()}); packages you installed into /work/tools/pylibs import normally. print() what you need.`
   lines.hardware_bridge =
     'hardware_bridge(action, ...): MQTT and serial. Call action "detect" first; report exactly what it finds, including "nothing present".'
+  if (creationPath() === 'host') Object.assign(lines, hostPromptLines())
   const mcpTools = opts.mcpTools ?? []
   const notYet = ['clicking or filling in web pages']
   if (!tools.includes('run_shell')) notYet.push('a shell')

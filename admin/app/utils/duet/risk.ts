@@ -19,11 +19,44 @@ export function classifyToolCall(
   opts: { mcpReadOnly?: Record<string, string[]> } = {}
 ): Risk {
   if (name === 'run_shell') return { level: 'high', reason: 'runs a shell command' }
-  if (name === 'generate_video')
+  if (name === 'execute_shell') return { level: 'high', reason: 'runs a command on this computer' }
+  if (name === 'generate_video' || name === 'image_to_video' || name === 'reference_to_video')
     return {
       level: 'high',
-      reason: 'queues a GPU video workflow, which can continue after cancellation',
+      reason:
+        name === 'generate_video' && process.env.FRAYMUS_CREATION_PATH === 'sandbox'
+          ? 'queues a GPU video workflow, which can continue after cancellation'
+          : 'starts a host video turn on this computer',
     }
+  if (
+    ['image_gen', 'image_edit', 'image_generation', 'generate_image', 'avatarGeneration:generate'].includes(
+      name
+    )
+  ) {
+    return { level: 'low', reason: 'makes an image on this computer' }
+  }
+  if (
+    name.startsWith('computer.') ||
+    name.startsWith('browser.') ||
+    name.startsWith('emulator.') ||
+    name.startsWith('browser_')
+  ) {
+    const read = [
+      'computer.capabilities',
+      'computer.listApps',
+      'computer.permissionsStatus',
+      'computer.listWindows',
+      'computer.getAppState',
+      'computer.wait',
+      'browser.snapshot',
+      'browser.screenshot',
+      'emulator.list',
+      'emulator.devices',
+      'browser_screenshot',
+    ]
+    if (read.includes(name)) return { level: 'low', reason: 'reads this computer' }
+    return { level: 'high', reason: 'controls this computer' }
+  }
   if (name === 'execute_python' && (workspaceActive() || sandboxLimits().network !== 'none'))
     return { level: 'high', reason: 'runs Python with workspace or network access' }
   if (name === 'hardware_bridge') {

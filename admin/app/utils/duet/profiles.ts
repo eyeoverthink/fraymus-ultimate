@@ -1,3 +1,4 @@
+import { HOST_MEDIA_NAMES } from '../open_creation/catalog.js'
 import { classifyToolCall } from './risk.js'
 
 // Work styles, not identities or credentials. Profiles can only narrow the server's toolkit.
@@ -62,6 +63,7 @@ export function permitsTool(
           'analyze_image',
           'render_video',
           'generate_video',
+          ...HOST_MEDIA_NAMES,
         ].includes(name)
       )
     case 'grok':
