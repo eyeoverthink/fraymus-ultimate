@@ -132,17 +132,6 @@ export default defineTool({
         message: "The opencode CLI is not installed. No model was called.",
       };
     }
-    const credential = opencodeCredential();
-    if (!credential.present) {
-      return {
-        ok: false,
-        created: false,
-        called: false,
-        model: selector,
-        message:
-          "OpenCode Console login and OPENCODE_API_KEY are both missing. No model was called.",
-      };
-    }
     let home: ReturnType<typeof isolatedOpencode>;
     try {
       home = isolatedOpencode();
@@ -153,6 +142,17 @@ export default defineTool({
         called: false,
         model: selector,
         message: (err as Error).message || "OpenCode paths leave the creation workspace. No model was called.",
+      };
+    }
+    const credential = opencodeCredential();
+    if (!credential.present) {
+      return {
+        ok: false,
+        created: false,
+        called: false,
+        model: selector,
+        message:
+          "OpenCode Console login and OPENCODE_API_KEY are both missing. No model was called.",
       };
     }
     const env: NodeJS.ProcessEnv = {
