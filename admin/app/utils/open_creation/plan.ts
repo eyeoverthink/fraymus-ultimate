@@ -23,6 +23,8 @@ export type HostPlan = {
   http?: { method: 'POST'; url: string; body: unknown }
   /** The Grok or Codex tool this turn leaves on. */
   leavesOn?: string
+  /** upload:N or an /api/agent-media image to copy into the turn directory as source.png. */
+  sourceImage?: string
 }
 
 const GROK_DISALLOWED = 'SchedulerCreate,SchedulerDelete,SchedulerList,WebFetch'
@@ -79,36 +81,53 @@ function orca(tool: HostTool, args: string[], rpc: string): HostPlan {
   return planBase(tool, { command: 'orca', args, rpc })
 }
 
-function mediaInstruction(leavesOn: string, prompt: string): string {
-  return `Use the ${leavesOn} tool for this request. Do not run shell commands or edit files.\n${prompt}`
+function mediaInstruction(leavesOn: string, prompt: string, source = false): string {
+  return [
+    `Use the ${leavesOn} tool for this request. Do not run shell commands, edit files, or read any path except the source image.`,
+    source ? 'The source image is the file source.png in the working directory.' : '',
+    prompt,
+  ]
+    .filter(Boolean)
+    .join('\n')
 }
 
-function grokMedia(tool: HostTool, leavesOn: string, prompt: string): HostPlan {
+function sourceOf(args: Record<string, unknown>): string {
+  return literal(args, 'image') || literal(args, 'source')
+}
+
+function grokMedia(tool: HostTool, leavesOn: string, prompt: string, source = ''): HostPlan {
   if (!prompt) return blocked(tool, 'prompt is required')
   return planBase(tool, {
     command: 'grok',
     leavesOn,
+    sourceImage: source || undefined,
     env: { DISPLAY: '', BROWSER: 'none', KWNT_COMPUTER_MODE: 'local' },
     args: [
       '--reasoning-effort',
       'low',
       '--no-plan',
       '--no-subagents',
-      '--disallowed-tools',
-      GROK_DISALLOWED,
+      '--permission-mode',
+      'dontAsk',
+      '--tools',
+      leavesOn,
+      '--allow',
+      leavesOn,
+      '--disable-web-search',
       '--output-format',
       'streaming-json',
       '-p',
-      mediaInstruction(leavesOn, prompt),
+      mediaInstruction(leavesOn, prompt, Boolean(source)),
     ],
   })
 }
 
-function codexImage(tool: HostTool, prompt: string): HostPlan {
+function codexImage(tool: HostTool, prompt: string, source = ''): HostPlan {
   if (!prompt) return blocked(tool, 'prompt is required')
   return planBase(tool, {
     command: 'codex',
     leavesOn: 'image_generation',
+    sourceImage: source || undefined,
     env: { DISPLAY: '', BROWSER: 'none', KWNT_COMPUTER_MODE: 'local' },
     args: [
       'exec',
@@ -121,9 +140,9 @@ function codexImage(tool: HostTool, prompt: string): HostPlan {
       '-c',
       'features.memories=false',
       '--sandbox',
-      'workspace-write',
+      'read-only',
       '--json',
-      mediaInstruction('image_generation', prompt),
+      mediaInstruction('image_generation', prompt, Boolean(source)),
     ],
   })
 }
@@ -366,16 +385,16 @@ export function planHostCall(
 
     case 'image_gen':
     case 'generate_image':
-      return grokMedia(tool, 'image_gen', prompt)
+      return grokMedia(tool, 'image_gen', prompt, sourceOf(args))
     case 'image_edit':
-      return grokMedia(tool, 'image_edit', prompt)
+      return grokMedia(tool, 'image_edit', prompt, sourceOf(args))
     case 'image_generation':
-      return codexImage(tool, prompt)
+      return codexImage(tool, prompt, sourceOf(args))
     case 'image_to_video':
     case 'generate_video':
-      return grokMedia(tool, 'image_to_video', prompt)
+      return grokMedia(tool, 'image_to_video', prompt, sourceOf(args))
     case 'reference_to_video':
-      return grokMedia(tool, 'reference_to_video', prompt)
+      return grokMedia(tool, 'reference_to_video', prompt, sourceOf(args))
     case 'avatarGeneration:generate':
       return avatarPlan(tool, args)
     default:

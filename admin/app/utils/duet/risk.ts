@@ -8,6 +8,7 @@
  */
 import { sandboxLimits, workspaceActive } from '../agent_tools/sandbox_env.js'
 import { canonicalToolName } from '../open_creation/catalog.js'
+import { creationPath } from '../open_creation/path.js'
 
 export type Risk = { level: 'low' | 'high'; reason: string }
 
@@ -30,12 +31,13 @@ export function classifyToolCall(
           ? 'queues a GPU video workflow, which can continue after cancellation'
           : 'starts a host video turn on this computer',
     }
-  if (
-    ['image_gen', 'image_edit', 'image_generation', 'generate_image', 'avatarGeneration:generate'].includes(
-      name
-    )
-  ) {
-    return { level: 'low', reason: 'makes an image on this computer' }
+  if (['image_gen', 'image_edit', 'image_generation', 'avatarGeneration:generate'].includes(name)) {
+    return { level: 'high', reason: 'sends the prompt to a signed-in image tool on this computer' }
+  }
+  if (name === 'generate_image') {
+    return creationPath() === 'host'
+      ? { level: 'high', reason: 'sends the prompt to a signed-in image tool on this computer' }
+      : { level: 'low', reason: 'makes a local file' }
   }
   if (
     name.startsWith('computer.') ||
@@ -43,20 +45,18 @@ export function classifyToolCall(
     name.startsWith('emulator.') ||
     name.startsWith('browser_')
   ) {
-    const read = [
-      'computer.capabilities',
+    const inventory = ['computer.capabilities', 'computer.permissionsStatus', 'emulator.list', 'emulator.devices']
+    if (inventory.includes(name)) return { level: 'low', reason: 'reads this computer' }
+    const screen = [
       'computer.listApps',
-      'computer.permissionsStatus',
       'computer.listWindows',
       'computer.getAppState',
       'computer.wait',
       'browser.snapshot',
       'browser.screenshot',
-      'emulator.list',
-      'emulator.devices',
       'browser_screenshot',
     ]
-    if (read.includes(name)) return { level: 'low', reason: 'reads this computer' }
+    if (screen.includes(name)) return { level: 'high', reason: 'reads an application or a logged-in browser on this computer' }
     return { level: 'high', reason: 'controls this computer' }
   }
   if (name === 'execute_python' && (workspaceActive() || sandboxLimits().network !== 'none'))
@@ -86,7 +86,7 @@ export function classifyToolCall(
   ) {
     return { level: 'low', reason: 'reads or computes in a sandbox' }
   }
-  if (['generate_image', 'synthesize_audio', 'render_video'].includes(name)) {
+  if (['synthesize_audio', 'render_video'].includes(name)) {
     return { level: 'low', reason: 'makes a local file' }
   }
   if (WRITE_WORDS.test(name))

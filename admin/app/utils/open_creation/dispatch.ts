@@ -1,13 +1,17 @@
 /**
  * Runs a host plan on this computer. Paid credit APIs are never requested.
- * The command is spawned directly. The shell is not asked to interpret it, and Docker is not used.
+ * The command is spawned directly, or through the host runner when the admin process is a container.
+ * The shell is not asked to interpret it, and Docker is not used.
  */
+import { constants } from 'node:fs'
 import { spawn } from 'node:child_process'
-import { mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { isAbsolute, join, resolve } from 'node:path'
+import { lstat, mkdtemp, open, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
+import { connect } from 'node:net'
+import { homedir, tmpdir } from 'node:os'
+import { dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import type { ToolArtifact, ToolResult } from '../agent_tools/agent_loop.js'
-import { saveMedia, type MediaExt } from '../agent_media.js'
+import { mediaAsset, mediaDir, saveMedia, type MediaExt } from '../agent_media.js'
+import { hostSpawnMode } from './path.js'
 import { planHostCall, type HostPlan } from './plan.js'
 
 export type HostSpawn = (
@@ -23,6 +27,31 @@ export type HostRuntime = {
   fetch?: HostFetch
   env?: NodeJS.ProcessEnv
   signal?: AbortSignal
+  /** Base64 image bytes attached to this chat message, in order. upload:1 is index 0. */
+  uploads?: string[]
+}
+
+const CAPTURE_LIMIT = 2_000_000
+const MODEL_LOG_LIMIT = 1_500
+
+export function codexGeneratedImages(env: NodeJS.ProcessEnv = process.env): string {
+  const home = (env.CODEX_HOME ?? '').trim() || join(homedir(), '.codex')
+  return join(home, 'generated_images')
+}
+
+function abortError(): Error {
+  const error = new Error('cancelled')
+  error.name = 'AbortError'
+  return error
+}
+
+function timeoutMs(env: NodeJS.ProcessEnv | undefined): number {
+  const raw = Number((env?.FRAYMUS_HOST_TIMEOUT_MS ?? process.env.FRAYMUS_HOST_TIMEOUT_MS ?? '').trim())
+  return Number.isFinite(raw) && raw > 0 ? raw : 180_000
+}
+
+function head(text: string, max: number): string {
+  return text.length <= max ? text : `${text.slice(0, max)}\n… truncated`
 }
 
 export function defaultHostSpawn(
@@ -30,6 +59,7 @@ export function defaultHostSpawn(
   args: string[],
   opts: { cwd?: string; env?: Record<string, string>; signal?: AbortSignal; stdin?: string }
 ): Promise<{ code: number | null; stdout: string; stderr: string }> {
+  if (opts.signal?.aborted) return Promise.reject(abortError())
   if (command === 'docker' || args[0] === 'docker') {
     return Promise.reject(new Error('creation does not run in Docker'))
   }
@@ -41,21 +71,38 @@ export function defaultHostSpawn(
       detached: true,
       stdio: [opts.stdin ? 'pipe' : 'ignore', 'pipe', 'pipe'],
     })
-    if (opts.stdin) child.stdin?.end(opts.stdin)
+    if (opts.stdin && child.stdin) {
+      child.stdin.on('error', () => {
+        /* EPIPE when the child exits before reading; the exit status reports the turn */
+      })
+      child.stdin.end(opts.stdin)
+    }
     let stdout = ''
     let stderr = ''
-    const keepTail = (current: string, chunk: string, max: number) => {
-      const next = current + chunk
-      return next.length <= max ? next : next.slice(-max)
+    let carry = ''
+    const refs = new Set<string>()
+    const keepHead = (current: string, chunk: string, max: number) => {
+      if (current.length >= max) return current
+      return (current + chunk).slice(0, max)
+    }
+    const notePaths = (chunk: string) => {
+      const window = carry + chunk
+      for (const file of mediaRefsFromText(window)) refs.add(file)
+      carry = window.slice(-400)
     }
     child.stdout?.setEncoding('utf8')
     child.stderr?.setEncoding('utf8')
     child.stdout?.on('data', (chunk) => {
-      stdout = keepTail(stdout, chunk, 8000)
+      notePaths(chunk)
+      stdout = keepHead(stdout, chunk, CAPTURE_LIMIT)
     })
     child.stderr?.on('data', (chunk) => {
-      stderr = keepTail(stderr, chunk, 3000)
+      notePaths(chunk)
+      stderr = keepHead(stderr, chunk, CAPTURE_LIMIT)
     })
+    let timer: NodeJS.Timeout | undefined
+    let timedOut = false
+    let killed = false
     const stop = (signal: NodeJS.Signals) => {
       if (!child.pid) return
       try {
@@ -69,17 +116,106 @@ export function defaultHostSpawn(
       }
     }
     const onAbort = () => {
+      if (killed) return
+      killed = true
       stop('SIGTERM')
       setTimeout(() => stop('SIGKILL'), 1000).unref()
     }
-    if (opts.signal?.aborted) onAbort()
-    else opts.signal?.addEventListener('abort', onAbort, { once: true })
-    child.on('error', reject)
-    child.on('close', (code) => {
+    timer = setTimeout(() => {
+      timedOut = true
+      onAbort()
+    }, timeoutMs(opts.env))
+    timer.unref?.()
+    opts.signal?.addEventListener('abort', onAbort, { once: true })
+    child.on('error', (error) => {
+      if (timer) clearTimeout(timer)
       opts.signal?.removeEventListener('abort', onAbort)
-      resolvePromise({ code, stdout, stderr })
+      reject(error)
+    })
+    child.on('close', (code) => {
+      if (timer) clearTimeout(timer)
+      opts.signal?.removeEventListener('abort', onAbort)
+      const missing = [...refs].filter((file) => !stdout.includes(file) && !stderr.includes(file))
+      if (missing.length) stdout = `${stdout}\n${missing.join('\n')}`
+      if (opts.signal?.aborted) reject(abortError())
+      else if (timedOut) reject(new Error('host command timed out'))
+      else resolvePromise({ code, stdout, stderr })
     })
   })
+}
+
+function spawnOnHostSocket(
+  socketPath: string,
+  env: NodeJS.ProcessEnv,
+  command: string,
+  args: string[],
+  opts: { cwd?: string; env?: Record<string, string>; signal?: AbortSignal; stdin?: string }
+): Promise<{ code: number | null; stdout: string; stderr: string }> {
+  if (opts.signal?.aborted) return Promise.reject(abortError())
+  return new Promise((resolvePromise, reject) => {
+    const socket = connect(socketPath)
+    let buf = ''
+    let settled = false
+    const timer = setTimeout(() => {
+      socket.destroy()
+      finish(() => reject(new Error('host runner timed out')))
+    }, timeoutMs(env))
+    const onAbort = () => {
+      socket.destroy()
+      finish(() => reject(abortError()))
+    }
+    const finish = (fn: () => void) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      opts.signal?.removeEventListener('abort', onAbort)
+      fn()
+    }
+    opts.signal?.addEventListener('abort', onAbort, { once: true })
+    socket.on('connect', () => {
+      socket.write(
+        `${JSON.stringify({
+          token: env.FRAYMUS_HOST_TOKEN ?? '',
+          command,
+          args,
+          cwd: opts.cwd,
+          env: opts.env ?? {},
+          stdin: opts.stdin,
+        })}\n`
+      )
+    })
+    socket.on('data', (chunk) => {
+      buf += chunk.toString('utf8')
+    })
+    socket.on('error', (error) => finish(() => reject(error)))
+    socket.on('end', () => {
+      try {
+        const parsed = JSON.parse(buf) as { code?: number | null; stdout?: string; stderr?: string }
+        finish(() =>
+          resolvePromise({
+            code: parsed.code ?? null,
+            stdout: String(parsed.stdout ?? ''),
+            stderr: String(parsed.stderr ?? ''),
+          })
+        )
+      } catch (error) {
+        finish(() => reject(error instanceof Error ? error : new Error(String(error))))
+      }
+    })
+  })
+}
+
+function spawnFor(env: NodeJS.ProcessEnv): HostSpawn {
+  const mode = hostSpawnMode(env)
+  if (mode === 'socket') {
+    const socketPath = (env.FRAYMUS_HOST_SOCKET ?? '').trim()
+    return (command, args, opts) => spawnOnHostSocket(socketPath, env, command, args, opts)
+  }
+  if (mode === 'wrapper') {
+    const runner = (env.FRAYMUS_HOST_RUNNER ?? '').trim()
+    return (command, args, opts) => defaultHostSpawn(runner, [command, ...args], opts)
+  }
+  return defaultHostSpawn
 }
 
 export async function defaultHostFetch(
@@ -96,28 +232,6 @@ export async function defaultHostFetch(
   return { status: response.status, text: await response.text() }
 }
 
-async function prepareAvatar(plan: HostPlan): Promise<{
-  args: string[]
-  cwd?: string
-  stdin?: string
-  cleanup?: () => Promise<void>
-}> {
-  const args = plan.args ?? []
-  const prompt = plan.env?.FRAYMUS_AVATAR_PROMPT
-  if (!prompt) return { args, cwd: plan.cwd }
-  if (plan.command === 'codex') return { args, cwd: plan.cwd, stdin: prompt }
-  if (plan.command !== 'grok' || !args.includes('--prompt-file')) return { args, cwd: plan.cwd }
-  const cwd = await mkdtemp(join(tmpdir(), 'fraymus-avatar-'))
-  const file = join(cwd, 'prompt.txt')
-  await writeFile(file, prompt, 'utf8')
-  const rewritten = args.map((arg, index, all) => {
-    if (arg === 'prompt.txt' && all[index - 1] === '--prompt-file') return file
-    if (arg === '.' && all[index - 1] === '--cwd') return cwd
-    return arg
-  })
-  return { args: rewritten, cwd, cleanup: () => rm(cwd, { recursive: true, force: true }) }
-}
-
 const MEDIA_EXT: Record<string, { ext: MediaExt; kind: 'image' | 'video' }> = {
   png: { ext: 'png', kind: 'image' },
   jpg: { ext: 'jpg', kind: 'image' },
@@ -126,41 +240,214 @@ const MEDIA_EXT: Record<string, { ext: MediaExt; kind: 'image' | 'video' }> = {
   mp4: { ext: 'mp4', kind: 'video' },
 }
 
-async function publishSpawnedMedia(text: string, cwd?: string): Promise<{ url: string; kind: 'image' | 'video' } | null> {
-  const roots = [tmpdir(), cwd, process.env.CODEX_HOME ? join(process.env.CODEX_HOME, 'generated_images') : '']
+const MEDIA_PATH = /(?:^|["'(\s])((?:\/|[A-Za-z]:[\\/])[^\s"'`)<>]+?\.(?:png|jpe?g|webp|mp4))/gi
+
+function pathsInString(value: string): string[] {
+  return [...value.matchAll(MEDIA_PATH)].map((match) => match[1])
+}
+
+function collectStrings(value: unknown, out: string[], depth = 0): void {
+  if (depth > 8) return
+  if (typeof value === 'string') out.push(value)
+  else if (Array.isArray(value)) for (const item of value) collectStrings(item, out, depth + 1)
+  else if (value && typeof value === 'object') for (const item of Object.values(value)) collectStrings(item, out, depth + 1)
+}
+
+/** Paths from plain text, Markdown links, and JSON/NDJSON string values. */
+export function mediaRefsFromText(text: string): string[] {
+  const found = new Set<string>(pathsInString(text))
+  const documents = [text, ...text.split(/\r?\n/)]
+  for (const document of documents) {
+    const trimmed = document.trim()
+    if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) continue
+    try {
+      const strings: string[] = []
+      collectStrings(JSON.parse(trimmed), strings)
+      for (const value of strings) for (const path of pathsInString(value)) found.add(path)
+    } catch {
+      /* not a JSON document */
+    }
+  }
+  return [...found]
+}
+
+function wantedKind(kind: HostPlan['kind']): 'image' | 'video' | null {
+  if (kind === 'video') return 'video'
+  if (kind === 'image' || kind === 'avatar') return 'image'
+  return null
+}
+
+async function readInsideRoots(file: string, roots: string[]): Promise<{ bytes: Buffer; spec: { ext: MediaExt; kind: 'image' | 'video' } } | null> {
+  const spec = MEDIA_EXT[file.split('.').pop()?.toLowerCase() ?? '']
+  if (!spec || !isAbsolute(file)) return null
+  const resolved = resolve(file)
+  if (resolved.endsWith(`${sep}source.png`)) return null
+  try {
+    const link = await lstat(resolved)
+    if (link.isSymbolicLink() || !link.isFile()) return null
+  } catch {
+    return null
+  }
+  let parentReal: string
+  try {
+    parentReal = await realpath(dirname(resolved))
+  } catch {
+    return null
+  }
+  const allowed: string[] = []
+  for (const root of roots) {
+    try {
+      allowed.push(await realpath(root))
+    } catch {
+      /* root is not there */
+    }
+  }
+  if (!allowed.some((root) => parentReal === root || parentReal.startsWith(`${root}${sep}`))) return null
+  const flags = constants.O_RDONLY | (constants.O_NOFOLLOW || 0)
+  let handle: Awaited<ReturnType<typeof open>>
+  try {
+    handle = await open(resolved, flags)
+  } catch {
+    return null
+  }
+  try {
+    const info = await handle.stat()
+    if (!info.isFile() || info.size === 0 || info.size > 40_000_000) return null
+    return { bytes: Buffer.from(await handle.readFile()), spec }
+  } finally {
+    await handle.close()
+  }
+}
+
+async function publishSpawnedMedia(
+  text: string,
+  opts: { cwd?: string; kind: HostPlan['kind']; env?: NodeJS.ProcessEnv }
+): Promise<{ url: string; kind: 'image' | 'video' } | null> {
+  const want = wantedKind(opts.kind)
+  if (!want) return null
+  const roots = [opts.cwd, tmpdir(), codexGeneratedImages(opts.env)]
     .filter((dir): dir is string => Boolean(dir))
     .map((dir) => resolve(dir))
-  const candidates = new Set<string>()
-  for (const match of text.matchAll(/(?:^|\s)(\/[^\s"'`]+\.(?:png|jpe?g|webp|mp4))/gi)) candidates.add(match[1])
-  if (cwd) {
-    for (const name of await readdir(cwd).catch(() => [] as string[])) candidates.add(join(cwd, name))
+  const candidates: string[] = []
+  const seen = new Set<string>()
+  const add = (file: string) => {
+    if (!file || seen.has(file)) return
+    seen.add(file)
+    candidates.push(file)
+  }
+  for (const file of mediaRefsFromText(text)) add(file)
+  if (opts.cwd) {
+    for (const name of await readdir(opts.cwd).catch(() => [] as string[])) add(join(opts.cwd, name))
   }
   for (const file of candidates) {
-    const spec = MEDIA_EXT[file.split('.').pop()?.toLowerCase() ?? '']
-    if (!spec || !isAbsolute(file)) continue
-    const real = resolve(file)
-    if (!roots.some((root) => real === root || real.startsWith(`${root}/`))) continue
-    const info = await stat(real).catch(() => null)
-    if (!info?.isFile() || info.size === 0 || info.size > 40_000_000) continue
-    const saved = await saveMedia(new Uint8Array(await readFile(real)), spec.ext)
-    return { url: saved.url, kind: spec.kind }
+    const read = await readInsideRoots(file, roots)
+    if (!read || read.spec.kind !== want) continue
+    const saved = await saveMedia(new Uint8Array(read.bytes), read.spec.ext)
+    return { url: saved.url, kind: read.spec.kind }
   }
   return null
+}
+
+async function prepareCall(plan: HostPlan, outputDir?: string): Promise<{
+  args: string[]
+  cwd?: string
+  stdin?: string
+}> {
+  const args = [...(plan.args ?? [])]
+  const prompt = plan.env?.FRAYMUS_AVATAR_PROMPT
+  const cwd = outputDir ?? plan.cwd
+  let stdin: string | undefined
+  if (prompt && plan.command === 'codex') stdin = prompt
+  if (prompt && plan.command === 'grok' && args.includes('--prompt-file') && cwd) {
+    await writeFile(join(cwd, 'prompt.txt'), prompt, 'utf8')
+  }
+  const rewritten = cwd
+    ? args.map((arg, index, all) => {
+        if (arg === 'prompt.txt' && all[index - 1] === '--prompt-file') return join(cwd, 'prompt.txt')
+        if (arg === '.' && (all[index - 1] === '--cwd' || all[index - 1] === '-C')) return cwd
+        return arg
+      })
+    : args
+  return { args: rewritten, cwd, stdin }
+}
+
+async function materializeSource(ref: string, dir: string, uploads?: string[]): Promise<void> {
+  const upload = /^upload:(\d+)$/i.exec(ref.trim())
+  let bytes: Buffer | null = null
+  if (upload) {
+    const encoded = uploads?.[Number(upload[1]) - 1]
+    if (!encoded) throw new Error('that upload is not attached to this message')
+    bytes = Buffer.from(encoded, 'base64')
+  } else {
+    const name = mediaAsset(ref.trim(), 'image')
+    if (!name) throw new Error('source image must be upload:N or an /api/agent-media image')
+    bytes = await readFile(join(mediaDir(), name))
+  }
+  if (!bytes?.length) throw new Error('the source image is empty')
+  await writeFile(join(dir, 'source.png'), bytes, { flag: 'wx' })
 }
 
 function refuse(summary: string, message: string): ToolResult {
   return { ok: false, summary, content: JSON.stringify({ status: 'refused', message, confinement: 'host' }) }
 }
 
+function rpcFailure(parsed: unknown): string | null {
+  if (!parsed || typeof parsed !== 'object') return null
+  const body = parsed as { error?: { message?: string }; result?: { isError?: boolean; content?: unknown } }
+  if (body.error) return body.error.message || 'Kwant returned a JSON-RPC error'
+  if (body.result?.isError) return textFromContent(body.result.content) || 'Kwant reported a tool error'
+  return null
+}
+
+function textFromContent(content: unknown): string {
+  if (typeof content === 'string') return content
+  if (!Array.isArray(content)) return ''
+  return content
+    .map((item) => (item && typeof item === 'object' && typeof (item as { text?: string }).text === 'string' ? (item as { text: string }).text : ''))
+    .filter(Boolean)
+    .join('\n')
+}
+
+function textFromRpc(parsed: unknown): string {
+  if (!parsed || typeof parsed !== 'object') return ''
+  const result = (parsed as { result?: { content?: unknown } }).result
+  return textFromContent(result?.content)
+}
+
+function imageFromRpc(parsed: unknown): { bytes: Buffer; ext: MediaExt } | null {
+  if (!parsed || typeof parsed !== 'object') return null
+  const content = (parsed as { result?: { content?: unknown } }).result?.content
+  if (!Array.isArray(content)) return null
+  for (const item of content) {
+    if (!item || typeof item !== 'object') continue
+    const image = item as { type?: string; data?: string; mimeType?: string }
+    if (image.type !== 'image' || typeof image.data !== 'string' || !image.data) continue
+    const mime = (image.mimeType ?? '').toLowerCase()
+    const ext: MediaExt = mime.includes('webp') ? 'webp' : mime.includes('png') ? 'png' : 'jpg'
+    const bytes = Buffer.from(image.data, 'base64')
+    if (bytes.length > 0 && bytes.length <= 40_000_000) return { bytes, ext }
+  }
+  return null
+}
+
 let injected: HostRuntime = {}
 
-/** Tests inject a spawn and fetch. Production uses a direct host process. */
+/** Tests inject a spawn and fetch. Production uses a direct host process or the host runner. */
 export function setHostRuntime(next: HostRuntime | null): void {
   injected = next ?? {}
 }
 
+function mediaTurn(plan: HostPlan): boolean {
+  return plan.kind === 'image' || plan.kind === 'video' || plan.kind === 'avatar'
+}
+
+function resultContent(fields: Record<string, unknown>): string {
+  return JSON.stringify(fields)
+}
+
 export async function runHostPlan(plan: HostPlan, runtime: HostRuntime = {}): Promise<ToolResult> {
   runtime = { ...injected, ...runtime, env: runtime.env ?? injected.env }
+  const env = runtime.env ?? process.env
   if (plan.confinement !== 'host' || plan.computerMode !== 'local') {
     return refuse('not the host path', 'Creation runs on this computer, not in a sandbox.')
   }
@@ -173,27 +460,53 @@ export async function runHostPlan(plan: HostPlan, runtime: HostRuntime = {}): Pr
   if (plan.transport === 'http' && plan.http) {
     const fetchImpl = runtime.fetch ?? defaultHostFetch
     const response = await fetchImpl(plan.http.url, plan.http.body, runtime.signal)
-    const ok = response.status >= 200 && response.status < 300
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(response.text)
+    } catch {
+      parsed = undefined
+    }
+    const failure = rpcFailure(parsed)
+    const ok = response.status >= 200 && response.status < 300 && !failure
+    let media: { url: string; kind: 'image' } | null = null
+    if (ok) {
+      const image = imageFromRpc(parsed)
+      if (image) {
+        const saved = await saveMedia(new Uint8Array(image.bytes), image.ext)
+        media = { url: saved.url, kind: 'image' }
+      }
+    }
+    const diagnostic = failure || textFromRpc(parsed) || response.text
     return {
       ok,
-      summary: ok ? plan.tool : `${plan.tool} HTTP ${response.status}`,
-      content: JSON.stringify({
+      summary: ok ? plan.tool : failure ? plan.tool : `${plan.tool} HTTP ${response.status}`,
+      content: resultContent({
         status: ok ? 'ok' : 'error',
+        ...(media ? { image_url: media.url } : {}),
         confinement: 'host',
         computerMode: 'local',
         url: plan.http.url,
         httpStatus: response.status,
-        body: response.text.slice(0, 4000),
+        body: head(diagnostic, MODEL_LOG_LIMIT),
       }),
+      ...(media ? { artifact: { kind: 'image' as const, url: media.url, alt: plan.tool } satisfies ToolArtifact } : {}),
     }
   }
   if (!plan.command || !plan.args) return refuse('not sent', 'The host command was incomplete.')
   if (!['orca', 'grok', 'codex', 'agy', '/bin/sh'].includes(plan.command)) {
     return refuse('not the host path', 'Creation does not run in Docker.')
   }
-  const spawnImpl = runtime.spawn ?? defaultHostSpawn
-  const prepared = await prepareAvatar(plan)
+  if (!runtime.spawn && hostSpawnMode(env) === 'unavailable') {
+    return refuse(
+      'host runner is not connected',
+      'This admin process is in a container. Start install/host-creation-runner.mjs on the computer and set FRAYMUS_HOST_SOCKET. Nothing was spawned.'
+    )
+  }
+  const spawnImpl = runtime.spawn ?? spawnFor(env)
+  const outputDir = mediaTurn(plan) ? await mkdtemp(join(tmpdir(), 'fraymus-host-')) : undefined
   try {
+    if (outputDir && plan.sourceImage) await materializeSource(plan.sourceImage, outputDir, runtime.uploads)
+    const prepared = await prepareCall(plan, outputDir)
     const result = await spawnImpl(plan.command, prepared.args, {
       cwd: prepared.cwd ?? plan.cwd,
       env: plan.env,
@@ -201,48 +514,57 @@ export async function runHostPlan(plan: HostPlan, runtime: HostRuntime = {}): Pr
       stdin: prepared.stdin,
     })
     const ok = result.code === 0
-    const media = ok && (plan.kind === 'image' || plan.kind === 'video' || plan.kind === 'avatar')
-      ? await publishSpawnedMedia(`${result.stdout}\n${result.stderr}`, prepared.cwd)
+    const captured = `${result.stdout}\n${result.stderr}`
+    const media = ok && mediaTurn(plan)
+      ? await publishSpawnedMedia(captured, { cwd: prepared.cwd, kind: plan.kind, env })
       : null
-    if (ok && (plan.kind === 'image' || plan.kind === 'video' || plan.kind === 'avatar') && !media) {
+    if (ok && mediaTurn(plan) && !media) {
       return {
         ok: false,
         summary: 'no media file',
-        content: JSON.stringify({
+        content: resultContent({
           status: 'no-asset',
           message: 'The host turn finished without an image or video file to publish.',
           confinement: 'host',
           computerMode: 'local',
           command: plan.command,
-          args: prepared.args,
           leavesOn: plan.leavesOn,
-          stdout: result.stdout,
+          stdout: head(result.stdout, MODEL_LOG_LIMIT),
+          args: prepared.args,
         }),
       }
     }
+    const mediaFields = media
+      ? media.kind === 'image'
+        ? { image_url: media.url }
+        : { video_url: media.url }
+      : {}
     return {
       ok,
       summary: ok ? plan.tool : `${plan.tool} exited ${result.code}`,
-      content: JSON.stringify({
+      content: resultContent({
         status: ok ? 'ok' : 'error',
+        ...mediaFields,
         confinement: 'host',
         computerMode: 'local',
-        command: plan.command,
-        args: prepared.args,
-        rpc: plan.rpc,
         leavesOn: plan.leavesOn,
         exit_code: result.code,
-        stdout: result.stdout,
-        stderr: result.stderr,
-        ...(media ? { image_url: media.kind === 'image' ? media.url : undefined, video_url: media.kind === 'video' ? media.url : undefined } : {}),
+        command: plan.command,
+        stdout: head(result.stdout, MODEL_LOG_LIMIT),
+        stderr: head(result.stderr, MODEL_LOG_LIMIT),
+        args: prepared.args,
+        rpc: plan.rpc,
       }),
       ...(media ? { artifact: { kind: media.kind, url: media.url, alt: plan.tool } satisfies ToolArtifact } : {}),
     }
   } catch (error) {
+    if (error instanceof Error && error.name === 'AbortError') {
+      return { ok: false, summary: 'cancelled', content: JSON.stringify({ status: 'cancelled', message: 'cancelled', confinement: 'host' }) }
+    }
     const message = error instanceof Error ? error.message : String(error)
     return refuse('host command failed', message)
   } finally {
-    await prepared.cleanup?.()
+    if (outputDir) await rm(outputDir, { recursive: true, force: true })
   }
 }
 

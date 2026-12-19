@@ -44,6 +44,10 @@ services:
       - nomad-update-shared:/app/update-shared # Shared volume for update communication
     environment:
       - NODE_ENV=production
+      # The admin process is not the desktop. Keep ComfyUI until the host creation runner is connected
+      # (install/host-creation-runner.mjs). Then set FRAYMUS_HOST_SOCKET and FRAYMUS_HOST_TOKEN to the
+      # same values as the runner and remove this line, or leave it: a configured socket selects the host path.
+      - FRAYMUS_IN_CONTAINER=1
       # NOMAD_STORAGE_PATH should equal the host path of the /app/storage volume above. The admin
       # normally auto-detects that mount, so this is a fallback used only if the container can't be
       # inspected. Keep it in sync anyway so the fallback never sends child apps to the wrong place.

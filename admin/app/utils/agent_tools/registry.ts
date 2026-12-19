@@ -292,6 +292,8 @@ export type AgentToolDeps = {
   hardware?: BridgeDeps
   /** Duet's approval gate is present. Plain chats leave this off and do not see grant-required tools. */
   approvals?: boolean
+  /** Base64 images attached to this message. upload:1 is the first. */
+  uploads?: string[]
 }
 
 /** The tool names a chat gets with these dependencies. */
@@ -340,7 +342,12 @@ export function buildAgentTools(deps: AgentToolDeps): Record<string, ToolHandler
         signal: ctx.signal,
       }),
   }
-  if (creationPath() === 'host') Object.assign(tools, hostCreationHandlers(process.env, Boolean(deps.approvals)))
+  if (creationPath() === 'host') {
+    Object.assign(
+      tools,
+      hostCreationHandlers(process.env, Boolean(deps.approvals), { uploads: deps.uploads ?? deps.vision?.uploads })
+    )
+  }
   else if (deps.image) {
     const image = deps.image
     tools.generate_image = (args, ctx) => generateImage(args, { ...image, signal: ctx.signal })

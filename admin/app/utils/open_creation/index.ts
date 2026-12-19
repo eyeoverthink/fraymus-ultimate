@@ -1,6 +1,7 @@
 /**
- * Default creation path: Orca and Kwant on this computer.
- * The Docker sandbox tools stay registered only when FRAYMUS_CREATION_PATH=sandbox.
+ * Default creation path outside a container: Orca and Kwant on this computer.
+ * Inside nomad_admin the sandbox stays until the host runner is connected.
+ * FRAYMUS_CREATION_PATH=sandbox always keeps the Docker tools.
  */
 import type { ToolHandler } from '../agent_tools/agent_loop.js'
 import {
@@ -25,18 +26,19 @@ export {
 } from './catalog.js'
 export { hostMutationGranted, withApprovedHostCall } from './grant.js'
 export { avatarGenerationPrompt, planHostCall, grokDisallowedTools } from './plan.js'
-export { runHostPlan, runHostTool, setHostRuntime } from './dispatch.js'
+export { codexGeneratedImages, defaultHostSpawn, mediaRefsFromText, runHostPlan, runHostTool, setHostRuntime } from './dispatch.js'
 
 export function hostCreationHandlers(
   env: NodeJS.ProcessEnv = process.env,
-  approvals = false
+  approvals = false,
+  media: { uploads?: string[] } = {}
 ): Record<string, ToolHandler> {
   const handlers: Record<string, ToolHandler> = {}
   if (creationPath(env) !== 'host') return handlers
   for (const tool of defaultHostTools(env)) {
     if (tool.grant && !approvals) continue
     const run = (args: Record<string, unknown>, ctx: { signal?: AbortSignal }) =>
-      runHostTool(tool.name, args, { env, signal: ctx.signal })
+      runHostTool(tool.name, args, { env, signal: ctx.signal, uploads: media.uploads })
     handlers[publishedToolName(tool.name)] = run
   }
   return handlers
@@ -74,6 +76,9 @@ export function hostPromptLines(env: NodeJS.ProcessEnv = process.env): Record<st
 function propertiesFor(name: string): Record<string, unknown> {
   name = canonicalToolName(name)
   const s = (description: string) => ({ type: 'string', description })
+  if (name === 'computer.permissions') return { id: s('Permission id') }
+  if (name === 'computer.launchApp') return { app: s('App name, bundle id, or pid:N'), activate: { type: 'boolean', description: 'Bring the app forward' } }
+  if (name === 'computer.getAppState') return { app: s('App name, bundle id, or pid:N'), no_screenshot: { type: 'boolean', description: 'Skip the screenshot' } }
   if (name === 'computer.drag') {
     return {
       app: s('App name, bundle id, or pid:N'),
@@ -108,7 +113,11 @@ function propertiesFor(name: string): Record<string, unknown> {
   if (name === 'execute_shell') return { command: s('Command to run on this computer after approval'), cwd: s('Working folder') }
   if (name === 'avatarGeneration:generate') return { description: s('Avatar subject, 1 to 500 characters'), agent: s('codex, grok or antigravity') }
   if (name === 'image_gen' || name === 'image_edit' || name === 'image_generation' || name === 'generate_image' || name === 'image_to_video' || name === 'reference_to_video' || name === 'generate_video') {
-    return { prompt: s('What to make. This text is the prompt; it is not wrapped as an avatar.') }
+    return {
+      prompt: s('What to make. This text is the prompt; it is not wrapped as an avatar.'),
+      image: s('Source image: upload:N for an image attached to this message, or an /api/agent-media image URL'),
+      source: s('Same as image'),
+    }
   }
   return {}
 }

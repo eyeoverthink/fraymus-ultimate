@@ -15,6 +15,9 @@ import {
 import { chatHostToolNames } from '../../app/utils/open_creation/index.js'
 
 test('schemas, handlers and names agree; media tools are added only when their service is configured', () => {
+  const previousContainer = process.env.FRAYMUS_IN_CONTAINER
+  process.env.FRAYMUS_IN_CONTAINER = '0'
+  try {
   assert.deepEqual(
     [...AGENT_TOOL_NAMES],
     ['web_search', 'browse_url', 'query_knowledge_base', 'execute_python']
@@ -34,7 +37,10 @@ test('schemas, handlers and names agree; media tools are added only when their s
   assert.deepEqual(availableToolNames({}), [...AGENT_TOOL_NAMES, ...chatHostToolNames()])
   assert.equal(chatHostToolNames().includes('execute_shell'), false)
   assert.equal(chatHostToolNames().includes('computer_click'), false)
-  assert.equal(chatHostToolNames().includes('avatar_generate'), true)
+  assert.equal(chatHostToolNames().includes('avatar_generate'), false)
+  assert.equal(chatHostToolNames().includes('generate_image'), false)
+  assert.equal(chatHostToolNames().includes('orca_browser_snapshot'), false)
+  assert.equal(chatHostToolNames({}, true).includes('avatar_generate'), true)
   const all = {
     docker: null,
     image: { save: async () => ({ url: 'x' }) },
@@ -58,6 +64,10 @@ test('schemas, handlers and names agree; media tools are added only when their s
     agentToolSchemas(['web_search', 'generate_image']).map((s) => s.function.name),
     ['web_search', 'generate_image']
   )
+  } finally {
+    if (previousContainer === undefined) delete process.env.FRAYMUS_IN_CONTAINER
+    else process.env.FRAYMUS_IN_CONTAINER = previousContainer
+  }
 })
 
 test('without media services the prompt offers the four tools and lists images, speech, vision as not available', () => {

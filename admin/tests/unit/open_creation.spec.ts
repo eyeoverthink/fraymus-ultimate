@@ -8,28 +8,36 @@ import { test } from 'node:test'
 import { availableToolNames, buildAgentTools } from '../../app/utils/agent_tools/registry.js'
 import { classifyToolCall } from '../../app/utils/duet/risk.js'
 import { permitsTool, parsePolicy } from '../../app/utils/duet/profiles.js'
+import { spawn } from 'node:child_process'
+import { existsSync } from 'node:fs'
+import { mkdtemp, symlink, writeFile } from 'node:fs/promises'
+import { homedir, tmpdir } from 'node:os'
+import { join } from 'node:path'
 import {
   HOST_TOOLS,
   NOT_VIDEO_GENERATION,
   avatarGenerationPrompt,
+  chatHostToolNames,
+  codexGeneratedImages,
   creationPath,
+  defaultHostSpawn,
   defaultHostToolNames,
-  grokDisallowedTools,
+  hostToolSchemas,
   planHostCall,
   runHostTool,
   setHostRuntime,
   withApprovedHostCall,
 } from '../../app/utils/open_creation/index.js'
 
-const spawned: { command: string; args: string[] }[] = []
+const spawned: { command: string; args: string[]; cwd?: string }[] = []
 const fetched: { url: string; body: unknown }[] = []
 
 function recordSpawn() {
   spawned.length = 0
   fetched.length = 0
   setHostRuntime({
-    spawn: async (command, args) => {
-      spawned.push({ command, args })
+    spawn: async (command, args, opts) => {
+      spawned.push({ command, args, cwd: opts?.cwd })
       return { code: 0, stdout: 'ok', stderr: '' }
     },
     fetch: async (url, body) => {
@@ -39,10 +47,12 @@ function recordSpawn() {
   })
 }
 
-test('the default creation path is the host, and sandbox is explicit', () => {
-  assert.equal(creationPath({}), 'host')
-  assert.equal(creationPath({ FRAYMUS_CREATION_PATH: 'sandbox' }), 'sandbox')
-  assert.equal(creationPath({ FRAYMUS_CREATION_PATH: 'host' }), 'host')
+test('the default creation path is the host, and a container keeps the sandbox until a runner is connected', () => {
+  assert.equal(creationPath({ FRAYMUS_IN_CONTAINER: '0' }), 'host')
+  assert.equal(creationPath({ FRAYMUS_CREATION_PATH: 'sandbox', FRAYMUS_IN_CONTAINER: '0' }), 'sandbox')
+  assert.equal(creationPath({ FRAYMUS_CREATION_PATH: 'host', FRAYMUS_IN_CONTAINER: '1' }), 'host')
+  assert.equal(creationPath({ FRAYMUS_IN_CONTAINER: '1' }), 'sandbox')
+  assert.equal(creationPath({ FRAYMUS_IN_CONTAINER: '1', FRAYMUS_HOST_SOCKET: '/run/fraymus-host.sock' }), 'host')
 })
 
 test('default tools are the catalog host tools, not paid credit APIs or live video views', () => {
@@ -176,24 +186,28 @@ test('Kwant host shell does not run until it is approved, and then it is /bin/sh
 
 test('default image and video are host Grok and Codex turns, not credit APIs', async () => {
   recordSpawn()
-  const image = await runHostTool('generate_image', { prompt: 'a red fox' }, { env: {} })
-  const edit = await runHostTool('image_edit', { prompt: 'make the fox blue' }, { env: {} })
-  const codex = await runHostTool('image_generation', { prompt: 'a red fox' }, { env: {} })
-  const video = await runHostTool('generate_video', { prompt: 'the fox walks' }, { env: {} })
-  const reference = await runHostTool('reference_to_video', { prompt: 'match this clip' }, { env: {} })
+  const denied = await runHostTool('generate_image', { prompt: 'a red fox' }, { env: {} })
+  assert.match(denied.content, /approval required/)
+  assert.equal(spawned.length, 0)
+  const image = await withApprovedHostCall(() => runHostTool('generate_image', { prompt: 'a red fox' }, { env: {} }))
+  const edit = await withApprovedHostCall(() => runHostTool('image_edit', { prompt: 'make the fox blue' }, { env: {} }))
+  const codex = await withApprovedHostCall(() => runHostTool('image_generation', { prompt: 'a red fox' }, { env: {} }))
+  const video = await withApprovedHostCall(() => runHostTool('generate_video', { prompt: 'the fox walks' }, { env: {} }))
+  const reference = await withApprovedHostCall(() => runHostTool('reference_to_video', { prompt: 'match this clip' }, { env: {} }))
   assert.deepEqual(
     spawned.map((call) => call.command),
     ['grok', 'grok', 'codex', 'grok', 'grok']
   )
+  assert.deepEqual(
+    spawned.filter((item) => item.command === 'grok').map((call) => call.args[call.args.indexOf('--tools') + 1]),
+    ['image_gen', 'image_edit', 'image_to_video', 'reference_to_video']
+  )
   for (const call of spawned.filter((item) => item.command === 'grok')) {
-    const disallowed = call.args[call.args.indexOf('--disallowed-tools') + 1]
-    assert.equal(disallowed, grokDisallowedTools())
-    assert.equal(disallowed.includes('image_gen'), false)
-    assert.equal(disallowed.includes('image_edit'), false)
-    assert.equal(disallowed.includes('image_to_video'), false)
-    assert.equal(disallowed.includes('reference_to_video'), false)
-    assert.equal(call.args.includes('--tools'), false)
+    assert.equal(call.args.includes('--disallowed-tools'), false)
+    assert.ok(call.cwd && call.cwd.startsWith('/'))
   }
+  assert.deepEqual(spawned[2].args.slice(spawned[2].args.indexOf('--sandbox'), spawned[2].args.indexOf('--sandbox') + 2), ['--sandbox', 'read-only'])
+  assert.equal(spawned[2].args.includes('workspace-write'), false)
   assert.match(spawned[0].args.at(-1) ?? '', /Use the image_gen tool/)
   assert.equal(JSON.parse(image.content).leavesOn, 'image_gen')
   assert.equal(JSON.parse(image.content).status, 'no-asset')
@@ -219,14 +233,14 @@ test('avatar generation uses the fixed avatar prompt, not a free image prompt', 
       return { code: 0, stdout: 'ok', stderr: '' }
     },
   })
-  await runHostTool('avatarGeneration:generate', { description, agent: 'grok' }, { env: {} })
+  await withApprovedHostCall(() => runHostTool('avatarGeneration:generate', { description, agent: 'grok' }, { env: {} }))
   const call = spawned[0]
   assert.equal(call.command, 'grok')
   assert.ok(call.args.includes('--tools'))
   assert.ok(call.args.includes('image_gen'))
   const prompt = avatarGenerationPrompt(description)
   assert.equal(written, prompt)
-  await runHostTool('avatarGeneration:generate', { description, agent: 'codex' }, { env: {} })
+  await withApprovedHostCall(() => runHostTool('avatarGeneration:generate', { description, agent: 'codex' }, { env: {} }))
   assert.equal(spawned[1].command, 'codex')
   assert.equal(stdin, prompt)
   assert.ok(spawned[1].args.includes('-'))
@@ -247,12 +261,15 @@ test('FLUX and Picsart plans are not executed', async () => {
 
 test('registry offers the host path by default and the sandbox path only when asked', async () => {
   recordSpawn()
-  const host = buildAgentTools({ docker: null })
-  await host.generate_image({ prompt: 'a red fox' }, {})
-  assert.equal(spawned.at(-1)?.command, 'grok')
+  const previousContainer = process.env.FRAYMUS_IN_CONTAINER
   const previous = process.env.FRAYMUS_CREATION_PATH
-  process.env.FRAYMUS_CREATION_PATH = 'sandbox'
+  process.env.FRAYMUS_IN_CONTAINER = '0'
   try {
+  const host = buildAgentTools({ docker: null, approvals: true })
+  assert.equal(buildAgentTools({ docker: null }).generate_image, undefined)
+  await withApprovedHostCall(() => host.generate_image({ prompt: 'a red fox' }, {}))
+  assert.equal(spawned.at(-1)?.command, 'grok')
+  process.env.FRAYMUS_CREATION_PATH = 'sandbox'
     assert.deepEqual(availableToolNames({}), ['web_search', 'browse_url', 'query_knowledge_base', 'execute_python'])
     const calls: string[] = []
     const sandbox = buildAgentTools({
@@ -275,6 +292,8 @@ test('registry offers the host path by default and the sandbox path only when as
   } finally {
     if (previous === undefined) delete process.env.FRAYMUS_CREATION_PATH
     else process.env.FRAYMUS_CREATION_PATH = previous
+    if (previousContainer === undefined) delete process.env.FRAYMUS_IN_CONTAINER
+    else process.env.FRAYMUS_IN_CONTAINER = previousContainer
     setHostRuntime(null)
   }
 })
@@ -318,6 +337,189 @@ test('Dot may create images and video; computer control stays a high-risk host a
   assert.equal(classifyToolCall('computer.click', {}).level, 'high')
   assert.equal(classifyToolCall('execute_shell', {}).level, 'high')
   assert.equal(classifyToolCall('computer.capabilities', {}).level, 'low')
+  assert.equal(classifyToolCall('computer.getAppState', {}).level, 'high')
+  assert.equal(classifyToolCall('browser.snapshot', {}).level, 'high')
   assert.equal(classifyToolCall('generate_video', {}).level, 'high')
-  assert.equal(classifyToolCall('image_gen', {}).level, 'low')
+  assert.equal(classifyToolCall('image_gen', {}).level, 'high')
+  assert.equal(classifyToolCall('avatar_generate', {}).level, 'high')
+  assert.equal(chatHostToolNames().includes('orca_browser_snapshot'), false)
+  assert.equal(chatHostToolNames().includes('generate_image'), false)
+  assert.equal(chatHostToolNames({}, true).includes('orca_browser_snapshot'), true)
+})
+
+test('published schemas include drag endpoints, wait filters, and a source image', () => {
+  const schemas = new Map(hostToolSchemas({ FRAYMUS_IN_CONTAINER: '0' }).map((schema) => [schema.function.name, schema.function.parameters]))
+  const drag = schemas.get('computer_drag') as { properties: Record<string, unknown> }
+  assert.ok(drag.properties.from_element)
+  assert.ok(drag.properties.to_x)
+  const wait = schemas.get('computer_wait') as { properties: Record<string, unknown> }
+  assert.ok(wait.properties.text)
+  assert.ok(wait.properties.window_title)
+  const launch = schemas.get('computer_launchApp') as { properties: Record<string, unknown> }
+  assert.ok(launch.properties.activate)
+  const state = schemas.get('computer_getAppState') as { properties: Record<string, unknown> }
+  assert.ok(state.properties.no_screenshot)
+  const permissions = schemas.get('computer_permissions') as { properties: Record<string, unknown> }
+  assert.ok(permissions.properties.id)
+  const video = schemas.get('generate_video') as { properties: Record<string, unknown> }
+  assert.ok(video.properties.image)
+})
+
+test('an already aborted host call does not spawn', async () => {
+  const ac = new AbortController()
+  ac.abort()
+  const pending = defaultHostSpawn('/bin/sh', ['-c', 'sleep 30'], { signal: ac.signal })
+  const result = await Promise.race([
+    pending.then(() => 'started').catch((error: Error) => error.message),
+    new Promise((resolve) => setTimeout(() => resolve('hung'), 2000)),
+  ])
+  assert.equal(result, 'cancelled')
+})
+
+test('a Codex stdin close does not become an uncaught error', async () => {
+  const result = await defaultHostSpawn('/bin/sh', ['-c', 'exec 0<&-; exit 2'], { stdin: 'avatar prompt' })
+  assert.equal(result.code, 2)
+})
+
+test('a container does not spawn host commands until the runner is connected', async () => {
+  setHostRuntime(null)
+  const result = await withApprovedHostCall(() =>
+    runHostTool('execute_shell', { command: 'printf hi' }, { env: { FRAYMUS_IN_CONTAINER: '1' } })
+  )
+  assert.match(result.content, /Nothing was spawned/)
+  assert.equal(result.ok, false)
+})
+
+test('media output is taken from JSON and Markdown, and a symlink is not published', async () => {
+  const previousMedia = process.env.AGENT_MEDIA_DIR
+  const root = await mkdtemp(join(tmpdir(), 'fraymus-media-'))
+  process.env.AGENT_MEDIA_DIR = join(root, 'published')
+  const outside = join(root, 'secret.txt')
+  await writeFile(outside, 'secret')
+  const realImage = join(root, 'out.png')
+  const realVideo = join(root, 'out.mp4')
+  await writeFile(realImage, Buffer.from('png-bytes'))
+  await writeFile(realVideo, Buffer.from('mp4-bytes'))
+  const link = join(root, 'linked.png')
+  await symlink(outside, link)
+  try {
+    setHostRuntime({
+      spawn: async () => ({ code: 0, stdout: `{"path":"${link}"}`, stderr: '' }),
+    })
+    const blocked = await withApprovedHostCall(() => runHostTool('generate_image', { prompt: 'a red fox' }, { env: { FRAYMUS_IN_CONTAINER: '0' } }))
+    assert.equal(JSON.parse(blocked.content).status, 'no-asset')
+
+    setHostRuntime({
+      spawn: async () => ({ code: 0, stdout: `![image](${realImage})`, stderr: '' }),
+    })
+    const image = await withApprovedHostCall(() => runHostTool('generate_image', { prompt: 'a red fox' }, { env: { FRAYMUS_IN_CONTAINER: '0' } }))
+    const imageBody = JSON.parse(image.content)
+    assert.equal(image.ok, true)
+    assert.match(imageBody.image_url, /^\/api\/agent-media\//)
+    assert.ok(image.content.indexOf('image_url') < image.content.indexOf('"stdout"'))
+    assert.equal(image.artifact?.kind, 'image')
+
+    setHostRuntime({
+      spawn: async () => ({ code: 0, stdout: `${realImage}\n${realVideo}`, stderr: '' }),
+    })
+    const video = await withApprovedHostCall(() => runHostTool('generate_video', { prompt: 'the fox walks' }, { env: { FRAYMUS_IN_CONTAINER: '0' } }))
+    assert.equal(video.artifact?.kind, 'video')
+    assert.match(JSON.parse(video.content).video_url, /^\/api\/agent-media\//)
+  } finally {
+    if (previousMedia === undefined) delete process.env.AGENT_MEDIA_DIR
+    else process.env.AGENT_MEDIA_DIR = previousMedia
+    setHostRuntime(null)
+  }
+})
+
+test('Codex images default to the host user Codex home', () => {
+  assert.equal(codexGeneratedImages({}), join(homedir(), '.codex', 'generated_images'))
+  assert.equal(codexGeneratedImages({ CODEX_HOME: '/tmp/codex-home' }), '/tmp/codex-home/generated_images')
+})
+
+test('Kwant JSON-RPC errors are failures, and a screenshot is saved before the body is cut', async () => {
+  const previousMedia = process.env.AGENT_MEDIA_DIR
+  process.env.AGENT_MEDIA_DIR = await mkdtemp(join(tmpdir(), 'fraymus-shot-'))
+  const jpeg = Buffer.from('jpeg-bytes').toString('base64')
+  setHostRuntime({
+    fetch: async (url, body) => {
+      fetched.push({ url, body })
+      return {
+        status: 200,
+        text: JSON.stringify({
+          jsonrpc: '2.0',
+          result: { content: [{ type: 'image', mimeType: 'image/jpeg', data: jpeg }], isError: false },
+        }),
+      }
+    },
+  })
+  try {
+    const shot = await withApprovedHostCall(() =>
+      runHostTool('browser_screenshot', {}, { env: { KWANT_URL: 'http://127.0.0.1:9', KWNT_COMPUTER_MODE: 'local' } })
+    )
+    assert.equal(shot.ok, true)
+    assert.equal(shot.artifact?.kind, 'image')
+    setHostRuntime({
+      fetch: async () => ({
+        status: 200,
+        text: JSON.stringify({ jsonrpc: '2.0', result: { isError: true, content: [{ type: 'text', text: 'no page' }] } }),
+      }),
+    })
+    const failed = await withApprovedHostCall(() =>
+      runHostTool('browser_open', { url: 'https://example.com' }, { env: { KWANT_URL: 'http://127.0.0.1:9' } })
+    )
+    assert.equal(failed.ok, false)
+    assert.match(failed.content, /no page/)
+  } finally {
+    if (previousMedia === undefined) delete process.env.AGENT_MEDIA_DIR
+    else process.env.AGENT_MEDIA_DIR = previousMedia
+    setHostRuntime(null)
+  }
+})
+
+test('an attached upload is copied into the media turn directory', async () => {
+  let source = ''
+  setHostRuntime({
+    spawn: async (_command, _args, opts) => {
+      source = opts?.cwd ? await readFile(join(opts.cwd, 'source.png'), 'utf8') : ''
+      return { code: 0, stdout: 'ok', stderr: '' }
+    },
+  })
+  const result = await withApprovedHostCall(() =>
+    runHostTool(
+      'image_edit',
+      { prompt: 'make the fox blue', image: 'upload:1' },
+      { env: { FRAYMUS_IN_CONTAINER: '0' }, uploads: [Buffer.from('fox').toString('base64')] }
+    )
+  )
+  assert.equal(source, 'fox')
+  assert.equal(JSON.parse(result.content).status, 'no-asset')
+  setHostRuntime(null)
+})
+
+test('the host socket runner executes an approved shell on the host', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'fraymus-runner-'))
+  const sock = join(dir, 'runner.sock')
+  const token = 'test-token-0123456789'
+  const runner = spawn(process.execPath, [join(import.meta.dirname, '../../../install/host-creation-runner.mjs'), sock], {
+    env: { ...process.env, FRAYMUS_HOST_TOKEN: token },
+    stdio: 'ignore',
+  })
+  const started = Date.now()
+  while (!existsSync(sock) && Date.now() - started < 3000) {
+    await new Promise((resolve) => setTimeout(resolve, 20))
+  }
+  setHostRuntime(null)
+  try {
+    const result = await withApprovedHostCall(() =>
+      runHostTool('execute_shell', { command: 'printf hi' }, {
+        env: { FRAYMUS_IN_CONTAINER: '1', FRAYMUS_HOST_SOCKET: sock, FRAYMUS_HOST_TOKEN: token },
+      })
+    )
+    assert.equal(result.ok, true)
+    assert.match(JSON.parse(result.content).stdout, /hi/)
+  } finally {
+    runner.kill('SIGTERM')
+    setHostRuntime(null)
+  }
 })
