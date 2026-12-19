@@ -12,6 +12,106 @@ def cancelled():
     return False
 
 
+def guard_path(root: Path, relative) -> None:
+    """Refuse a path whose real destination leaves the workspace. Missing leaves stay under the real parent."""
+    root_real = root.resolve()
+    relative = Path(relative)
+    if relative.is_absolute() or ".." in relative.parts:
+        raise ValueError("Path escapes the creation workspace")
+    lexical = root_real.joinpath(*relative.parts) if relative.parts else root_real
+    try:
+        lexical.relative_to(root_real)
+    except ValueError:
+        raise ValueError("Path escapes the creation workspace") from None
+    current = lexical
+    missing = []
+    while True:
+        try:
+            current.lstat()
+            break
+        except FileNotFoundError:
+            parent = current.parent
+            if parent == current:
+                break
+            missing.append(current.name)
+            current = parent
+    try:
+        real = current.resolve(strict=True)
+    except OSError:
+        raise ValueError("Path escapes the creation workspace") from None
+    try:
+        real.relative_to(root_real)
+    except ValueError:
+        raise ValueError("Path escapes the creation workspace") from None
+    for part in reversed(missing):
+        if part in {"", ".", ".."}:
+            raise ValueError("Path escapes the creation workspace")
+        real = real / part
+    try:
+        real.relative_to(root_real)
+    except ValueError:
+        raise ValueError("Path escapes the creation workspace") from None
+
+
+def _contained_dir(path: Path) -> bool:
+    """True when path is a directory whose real location was already accepted."""
+    try:
+        return path.is_dir()
+    except OSError:
+        return False
+
+
+def guard_recipes(root: Path, name: str | None) -> None:
+    guard_path(root, "REA")
+    guard_path(root, Path("REA") / "components")
+    guard_path(root, Path("REA") / "registry.json")
+    components = root / "REA" / "components"
+    names: list[str] = []
+    if name and re.fullmatch(r"[a-z][a-z0-9_]{1,40}", name):
+        names.append(name)
+    if _contained_dir(components):
+        for child in components.iterdir():
+            if re.fullmatch(r"[a-z][a-z0-9_]{1,40}", child.name) and child.name not in names:
+                names.append(child.name)
+    for tool in names:
+        guard_path(root, Path("REA") / "components" / tool)
+        tool_dir = components / tool
+        if not _contained_dir(tool_dir):
+            continue
+        for version in tool_dir.iterdir():
+            if version.name in {".", ".."} or "/" in version.name or "\\" in version.name:
+                continue
+            guard_path(root, Path("REA") / "components" / tool / version.name)
+            guard_path(root, Path("REA") / "components" / tool / version.name / "component.json")
+
+
+def guard_creator(root: Path, args: dict) -> None:
+    """Check every directory and file a delegated creator will open before it runs."""
+    guard_path(root, "spine.db")
+    guard_path(root, "tasks")
+    tasks = root / "tasks"
+    if _contained_dir(tasks):
+        for child in tasks.iterdir():
+            if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", child.name):
+                guard_path(root, Path("tasks") / child.name)
+    task = args.get("task")
+    if isinstance(task, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", task):
+        guard_path(root, Path("tasks") / task)
+        rel = args.get("path")
+        if isinstance(rel, str) and rel and not Path(rel).is_absolute() and ".." not in Path(rel).parts:
+            guard_path(root, Path("tasks") / task / rel)
+        for leaf in ("index.html", "styles.css"):
+            guard_path(root, Path("tasks") / task / leaf)
+    name = args.get("name") if isinstance(args.get("name"), str) else None
+    guard_recipes(root, name)
+    project = args.get("project")
+    if isinstance(project, str) and PROJECT_ID.fullmatch(project):
+        guard_path(root, project)
+        guard_path(root, Path(project) / "assets")
+    else:
+        guard_path(root, "assets")
+
+
 def known_project(runtime, project: str) -> Path:
     from spine.runtime import project_for
 
@@ -24,6 +124,7 @@ def known_project(runtime, project: str) -> Path:
         folder.relative_to(runtime.data.resolve())
     except ValueError:
         raise ValueError("Unknown project") from None
+    guard_path(runtime.data, Path(project) / "assets")
     (folder / "assets").mkdir(parents=True, exist_ok=True)
     return folder
 
@@ -32,6 +133,7 @@ def save_script(workspace: Path, args: dict) -> dict:
     from spine.runtime import Runtime, record
     from spine import tools
 
+    guard_path(workspace, "spine.db")
     runtime = Runtime(workspace)
     project = args.get("project")
     if isinstance(project, str) and project:
@@ -67,6 +169,7 @@ def save_script(workspace: Path, args: dict) -> dict:
 
 
 def dispatch(op: str, workspace: Path, args: dict):
+    guard_creator(workspace, args)
     if op == "verbal_brief":
         from factory.hermes import execute
         return execute(workspace, "verbal_brief", args, cancelled)
@@ -87,6 +190,7 @@ def dispatch(op: str, workspace: Path, args: dict):
         from spine.runtime import Runtime
         from spine.tools import execute
 
+        guard_path(workspace, "spine.db")
         runtime = Runtime(workspace)
         project = args.get("project")
         board = {key: value for key, value in args.items() if key != "project"}

@@ -134,6 +134,106 @@ def tunnel(left: socket.socket, right: socket.socket) -> None:
                 pass
 
 
+def _recv_until(sock: socket.socket, marker: bytes, limit: int) -> bytes:
+    data = b""
+    while marker not in data:
+        chunk = sock.recv(4096)
+        if not chunk:
+            break
+        data += chunk
+        if len(data) > limit:
+            break
+    return data
+
+
+def _header_value(head: bytes, name: str) -> str | None:
+    target = name.lower().encode()
+    for raw in head.split(b"\r\n")[1:]:
+        if b":" not in raw:
+            continue
+        key, value = raw.split(b":", 1)
+        if key.strip().lower() == target:
+            return value.strip().decode("latin1")
+    return None
+
+
+def _relay_chunked(upstream: socket.socket, client: socket.socket, buf: bytes) -> None:
+    while True:
+        while b"\r\n" not in buf:
+            chunk = upstream.recv(4096)
+            if not chunk:
+                if buf:
+                    client.sendall(buf)
+                return
+            buf += chunk
+        line, _, buf = buf.partition(b"\r\n")
+        client.sendall(line + b"\r\n")
+        try:
+            size = int(line.split(b";", 1)[0].strip() or b"0", 16)
+        except ValueError:
+            return
+        if size == 0:
+            while b"\r\n\r\n" not in buf:
+                chunk = upstream.recv(4096)
+                if not chunk:
+                    client.sendall(buf)
+                    return
+                buf += chunk
+            trail, _, _rest = buf.partition(b"\r\n\r\n")
+            client.sendall(trail + b"\r\n\r\n")
+            return
+        need = size + 2
+        while len(buf) < need:
+            chunk = upstream.recv(65536)
+            if not chunk:
+                client.sendall(buf)
+                return
+            buf += chunk
+        client.sendall(buf[:need])
+        buf = buf[need:]
+
+
+def relay_response(upstream: socket.socket, client: socket.socket, method: str) -> None:
+    """Forward one HTTP response, then return. Keep-alive must not block the next request."""
+    blob = _recv_until(upstream, b"\r\n\r\n", 1024 * 1024)
+    marker = b"\r\n\r\n"
+    if marker not in blob:
+        if blob:
+            client.sendall(blob)
+        return
+    head, extra = blob.split(marker, 1)
+    client.sendall(head + marker)
+    if method.upper() == "HEAD":
+        return
+    status = head.split(b"\r\n", 1)[0].split(b" ")
+    code = int(status[1]) if len(status) > 1 and status[1].isdigit() else 0
+    if code < 200 or code in {204, 304}:
+        return
+    encoding = (_header_value(head, "transfer-encoding") or "").lower()
+    if "chunked" in encoding:
+        _relay_chunked(upstream, client, extra)
+        return
+    length = _header_value(head, "content-length")
+    if length is not None and length.isdigit():
+        total = int(length)
+        client.sendall(extra[:total])
+        remaining = total - len(extra)
+        while remaining > 0:
+            chunk = upstream.recv(min(65536, remaining))
+            if not chunk:
+                break
+            client.sendall(chunk)
+            remaining -= len(chunk)
+        return
+    if extra:
+        client.sendall(extra)
+    while True:
+        chunk = upstream.recv(65536)
+        if not chunk:
+            break
+        client.sendall(chunk)
+
+
 class PinHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -174,9 +274,9 @@ class PinHandler(BaseHTTPRequestHandler):
         path = parsed.path or "/"
         if parsed.query:
             path = f"{path}?{parsed.query}"
-        header_lines = [f"{self.command} {path} HTTP/1.1", f"Host: {parsed.netloc}"]
+        header_lines = [f"{self.command} {path} HTTP/1.1", f"Host: {parsed.netloc}", "Connection: close"]
         for key, value in self.headers.items():
-            if key.lower() in {"host", "proxy-connection", "proxy-authorization"}:
+            if key.lower() in {"host", "proxy-connection", "proxy-authorization", "connection"}:
                 continue
             header_lines.append(f"{key}: {value}")
         payload = ("\r\n".join(header_lines) + "\r\n\r\n").encode()
@@ -184,11 +284,7 @@ class PinHandler(BaseHTTPRequestHandler):
             upstream.sendall(payload)
             if body:
                 upstream.sendall(body)
-            while True:
-                chunk = upstream.recv(65536)
-                if not chunk:
-                    break
-                self.connection.sendall(chunk)
+            relay_response(upstream, self.connection, self.command)
         except OSError:
             self.send_error(502, "unreachable")
         finally:
