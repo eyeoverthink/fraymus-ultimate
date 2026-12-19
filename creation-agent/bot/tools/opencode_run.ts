@@ -1,7 +1,10 @@
 import { spawnSync } from "node:child_process";
+import { mkdirSync } from "node:fs";
+import path from "node:path";
 import { defineTool } from "@grok/agent-sdk/tools";
 import * as z from "zod/v4";
 import { FREE_OPENCODE_IDS, hasCommand, opencodeCredential } from "../lib/gates.js";
+import { workspace } from "../lib/paths.js";
 
 export default defineTool({
   description:
@@ -34,11 +37,21 @@ export default defineTool({
           "OpenCode Console login and OPENCODE_API_KEY are both missing. No model was called.",
       };
     }
-    const run = spawnSync("opencode", ["run", "--model", selector, input.prompt], {
+    const work = path.join(workspace(), "opencode");
+    mkdirSync(work, { recursive: true });
+    const env: NodeJS.ProcessEnv = {
+      PATH: process.env.PATH ?? "",
+      HOME: work,
+      TMPDIR: work,
+      LANG: process.env.LANG ?? "C.UTF-8",
+    };
+    if (process.env.OPENCODE_API_KEY?.trim()) env.OPENCODE_API_KEY = process.env.OPENCODE_API_KEY;
+    const run = spawnSync("opencode", ["run", "--model", selector, "--", input.prompt], {
       encoding: "utf8",
       timeout: 180_000,
       maxBuffer: 1_000_000,
-      env: process.env,
+      cwd: work,
+      env,
     });
     return {
       ok: run.status === 0,

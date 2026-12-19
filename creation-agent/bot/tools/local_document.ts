@@ -1,10 +1,11 @@
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { defineTool } from "@grok/agent-sdk/tools";
 import * as z from "zod/v4";
-import { sandboxTools, underWorkspace, workspace } from "../lib/paths.js";
+import { realFile, sandboxTools, underWorkspace } from "../lib/paths.js";
 
 function escapeHtml(value: string): string {
   return value.replace(/[&<>"']/g, (ch) => {
@@ -28,9 +29,22 @@ export default defineTool({
     pdf: z.boolean().default(true),
   }),
   async execute(input) {
-    const dir = underWorkspace(path.join("docs", input.topic));
-    mkdirSync(dir, { recursive: true });
-    mkdirSync(path.join(workspace(), "receipts"), { recursive: true });
+    let dir: string;
+    let htmlPath: string;
+    let pdfPath: string;
+    let receipts: string;
+    try {
+      dir = underWorkspace(path.join("docs", input.topic));
+      mkdirSync(dir, { recursive: true });
+      dir = realpathSync(dir);
+      htmlPath = realFile(path.join(dir, "index.html"));
+      pdfPath = realFile(path.join(dir, "index.pdf"));
+      receipts = underWorkspace("receipts");
+      mkdirSync(receipts, { recursive: true });
+      receipts = realpathSync(receipts);
+    } catch (err) {
+      return { ok: false, created: false, error: (err as Error).message };
+    }
     const paragraphs = input.body
       .split(/\n{2,}/)
       .map((part) => `<p>${escapeHtml(part).replaceAll("\n", "<br/>")}</p>`)
@@ -55,10 +69,8 @@ ${paragraphs}
 </body>
 </html>
 `;
-    const htmlPath = path.join(dir, "index.html");
     writeFileSync(htmlPath, html, "utf8");
     const sha256 = createHash("sha256").update(html).digest("hex");
-    const pdfPath = path.join(dir, "index.pdf");
     let pdf: string | null = null;
     let pdfError: string | undefined;
     if (input.pdf) {
@@ -66,7 +78,7 @@ ${paragraphs}
 p = sync_playwright().start()
 b = p.chromium.launch()
 g = b.new_page()
-g.goto(${JSON.stringify("file://" + htmlPath)})
+g.goto(${JSON.stringify(pathToFileURL(htmlPath).href)})
 g.pdf(path=${JSON.stringify(pdfPath)}, format="A4", print_background=True)
 b.close()
 p.stop()
@@ -83,7 +95,7 @@ p.stop()
         timeout: 20_000,
         env: {
           ...process.env,
-          FRAYMUS_RECEIPTS: path.join(workspace(), "receipts", "chain.jsonl"),
+          FRAYMUS_RECEIPTS: path.join(receipts, "chain.jsonl"),
         },
       }
     );

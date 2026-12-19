@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs";
+import path from "node:path";
 import { defineTool } from "@grok/agent-sdk/tools";
 import * as z from "zod/v4";
 import { callAdmin } from "../lib/admin.js";
@@ -13,7 +14,8 @@ export default defineTool({
     seed: z.number().int().min(0).max(2147483647).optional(),
   }),
   async execute(input) {
-    const workflow = process.env.COMFY_VIDEO_WORKFLOW?.trim();
+    const configured = process.env.COMFY_VIDEO_WORKFLOW?.trim();
+    const workflow = configured ? path.resolve(configured) : "";
     if (!process.env.COMFY_URL?.trim() || !workflow || !existsSync(workflow)) {
       return {
         ok: false,
@@ -24,6 +26,6 @@ export default defineTool({
           "COMFY_URL or COMFY_VIDEO_WORKFLOW is not set to a local graph. No video request was sent.",
       };
     }
-    return callAdmin("motion", input);
+    return callAdmin("motion", input, { COMFY_VIDEO_WORKFLOW: workflow });
   },
 });

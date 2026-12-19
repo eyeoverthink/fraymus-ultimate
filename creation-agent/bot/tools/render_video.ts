@@ -16,10 +16,11 @@ const shot = z.object({
 
 export default defineTool({
   description:
-    "Create a local MP4 with Ouroboros apps/media.py render (Pillow stills and FFmpeg, 24 fps, 1–6 shots, at most 30 seconds). Not a paid video model. Leave narration empty unless a project WAV basename is passed as audio. On failure, report the error and do not describe a video.",
+    "Create a local MP4 with Ouroboros apps/media.py render (Pillow stills and FFmpeg, 24 fps, 1–6 shots, at most 30 seconds). Not a paid video model. Leave narration empty unless a project WAV basename is passed as audio. Pass project to read that project's assets directory. On failure, report the error and do not describe a video.",
   execution: "server",
   effect: "write",
   inputSchema: z.object({
+    project: z.string().regex(/^[A-Za-z0-9_-]{1,80}$/).optional(),
     title: z.string().trim().min(1).max(120),
     aspect: z.enum(["9:16", "16:9", "1:1"]),
     narration: z.string().max(280).optional(),
